@@ -56,6 +56,7 @@ import {
 import EnquiriesTab from "./EnquiriesTab";
 import RewardsTab from "./RewardsTab";
 import PolicyCmsTab from "./PolicyCmsTab";
+import CertificatesAdminTab from "./CertificatesAdminTab";
 import AdminUsersTab from "./AdminUsersTab";
 import RetailOpsTab from "./RetailOpsTab";
 import RetailFinanceTab from "./RetailFinanceTab";
@@ -77,6 +78,7 @@ type AdminTab =
   | "import"
   | "rewards"
   | "policies"
+  | "certificates"
   | "content"
   | "settings"
   | "admins"
@@ -100,6 +102,7 @@ export default function AdminDashboard() {
     if (location.startsWith("/admin/helpdesk")) return "helpdesk";
     if (location.startsWith("/admin/feedback")) return "feedback";
     if (location.startsWith("/admin/policies")) return "policies";
+    if (location.startsWith("/admin/certificates")) return "certificates";
     if (location.startsWith("/admin/rewards")) return "rewards";
     if (location.startsWith("/admin/customers")) return "customers";
     if (location.startsWith("/admin/offers")) return "offers";
@@ -332,6 +335,15 @@ export default function AdminDashboard() {
   const [facebookInput, setFacebookInput] = useState("");
   const [whatsappPhoneInput, setWhatsappPhoneInput] = useState("");
   const [whatsappMsgInput, setWhatsappMsgInput] = useState("");
+  const [gstInput, setGstInput] = useState("33AABCT9988F1Z2");
+  const [msmeInput, setMsmeInput] = useState("");
+
+  useEffect(() => {
+    if (content) {
+      setGstInput(content.gst_number ?? "33AABCT9988F1Z2");
+      setMsmeInput(content.msme_number ?? "");
+    }
+  }, [content]);
 
   useEffect(() => {
     if (socialConfigData) {
@@ -691,6 +703,7 @@ export default function AdminDashboard() {
       groupTitle: "Content & Settings",
       items: [
         { id: "policies" as AdminTab, label: "Website Policies CMS", icon: FileText },
+        { id: "certificates" as AdminTab, label: "Certificates", icon: Award },
         { id: "content" as AdminTab, label: "Store Content", icon: FileText },
         { id: "settings" as AdminTab, label: "Store Settings", icon: Settings },
         { id: "admins" as AdminTab, label: "Admin Users", icon: ShieldCheck },
@@ -738,6 +751,8 @@ export default function AdminDashboard() {
         return { group: "Customer Management", title: "Customer Rewards & Loyalty" };
       case "policies":
         return { group: "Content & Settings", title: "Website Policies CMS" };
+      case "certificates":
+        return { group: "Content & Settings", title: "Quality & Compliance Certificates" };
       case "content":
         return { group: "Content & Settings", title: "Storefront Content" };
       case "settings":
@@ -2203,113 +2218,183 @@ export default function AdminDashboard() {
           {/* 9. STORE CONTENT & POLICIES */}
           {/* ========================================== */}
           {activeTab === "content" && (
-            <div className="bg-[#FFFDF8] border border-[#DEDFD5] p-6 rounded-xl shadow-xs space-y-6 max-w-3xl">
-              <div>
-                <h3 className="font-serif text-lg font-bold text-[#123D28]">Website Content Management</h3>
-                <p className="text-xs text-[#6C7167]">
-                  Manage customer-facing announcements, brand heritage stories, policy pages, and contact information.
-                </p>
+            <div className="space-y-4 w-full">
+              {/* Compact Header */}
+              <div className="bg-[#FFFDF8] border border-[#DEDFD5] px-5 py-3.5 rounded-2xl shadow-xs flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-serif text-lg font-bold text-[#123D28]">Website Content Management</h3>
+                  <p className="text-xs text-[#6C7167]">
+                    Manage customer-facing announcements, brand heritage story, contact details, tax registrations, and policy summaries.
+                  </p>
+                </div>
+                <span className="text-[11px] font-semibold text-[#123D28] bg-[#FBF8F0] border border-[#DEDFD5] px-3 py-1 rounded-full">
+                  Auto-saves on field blur
+                </span>
               </div>
 
-              {/* Banners */}
-              <div className="space-y-3 border-b border-[#DEDFD5] pb-5">
-                <h4 className="font-serif text-sm font-bold text-[#123D28]">Announcement Banners</h4>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Top Announcement Bar Text</label>
-                  <input
-                    type="text"
-                    defaultValue={content.top_banner || "Pan India Delivery · Pure Herbs, Natural Seeds & Raw Powders"}
-                    onBlur={(e) => saveContentMutation.mutate({ key: "top_banner", value: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded bg-[#FBF8F0]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Mid-Page Promotional Tagline</label>
-                  <input
-                    type="text"
-                    defaultValue={content.promo_banner || "Free delivery on orders above ₹799 · Direct from Tamil Nadu"}
-                    onBlur={(e) => saveContentMutation.mutate({ key: "promo_banner", value: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded bg-[#FBF8F0]"
-                  />
-                </div>
-              </div>
+              {/* Balanced Two-Column Grid */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+                {/* Left Column */}
+                <div className="space-y-4">
+                  {/* Announcement Banners & Story */}
+                  <div className="bg-[#FFFDF8] border border-[#DEDFD5] p-5 rounded-2xl shadow-xs space-y-3">
+                    <h4 className="font-serif text-sm font-bold text-[#123D28] border-b border-[#EFECE4] pb-2">
+                      Announcement Banners &amp; Brand Story
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Top Announcement Bar Text</label>
+                        <input
+                          type="text"
+                          defaultValue={content.top_banner || "Pan India Delivery · Pure Herbs, Natural Seeds & Raw Powders"}
+                          onBlur={(e) => saveContentMutation.mutate({ key: "top_banner", value: e.target.value })}
+                          className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded-lg bg-[#FBF8F0]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Mid-Page Promotional Tagline</label>
+                        <input
+                          type="text"
+                          defaultValue={content.promo_banner || "Free delivery on orders above ₹799 · Direct from Tamil Nadu"}
+                          onBlur={(e) => saveContentMutation.mutate({ key: "promo_banner", value: e.target.value })}
+                          className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded-lg bg-[#FBF8F0]"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">About TRINAYAA (Brand Heritage Story)</label>
+                      <textarea
+                        rows={3}
+                        defaultValue={content.about_story || "TRINAYAA is dedicated to preserving ancient botanical wisdom from Tamil Nadu. We work directly with certified tribal gatherers and organic growers to provide authentic natural powders, raw seeds, and herbs."}
+                        onBlur={(e) => saveContentMutation.mutate({ key: "about_story", value: e.target.value })}
+                        className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded-lg bg-[#FBF8F0]"
+                      />
+                    </div>
+                  </div>
 
-              {/* Story */}
-              <div className="space-y-3 border-b border-[#DEDFD5] pb-5">
-                <h4 className="font-serif text-sm font-bold text-[#123D28]">About TRINAYAA (Brand Heritage Story)</h4>
-                <div>
-                  <textarea
-                    rows={4}
-                    defaultValue={content.about_story || "TRINAYAA is dedicated to preserving ancient botanical wisdom from Tamil Nadu. We work directly with certified tribal gatherers and organic growers to provide authentic natural powders, raw seeds, and herbs."}
-                    onBlur={(e) => saveContentMutation.mutate({ key: "about_story", value: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded bg-[#FBF8F0]"
-                  />
+                  {/* Business Registrations (GST & MSME) */}
+                  <div className="bg-[#FFFDF8] border border-[#DEDFD5] p-5 rounded-2xl shadow-xs space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFECE4] pb-2">
+                      <div>
+                        <h4 className="font-serif text-sm font-bold text-[#123D28]">
+                          Business &amp; Tax Registrations (About Page)
+                        </h4>
+                        <p className="text-[11px] text-[#6C7167]">
+                          Displayed inside Facility &amp; Operations on the customer About page.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await Promise.all([
+                            saveContentMutation.mutateAsync({ key: "gst_number", value: gstInput.trim() }),
+                            saveContentMutation.mutateAsync({ key: "msme_number", value: msmeInput.trim() }),
+                          ]);
+                        }}
+                        disabled={saveContentMutation.isPending}
+                        className="px-3.5 py-1.5 bg-[#123D28] hover:bg-[#1A4D33] text-white text-xs font-bold rounded-lg transition-colors"
+                      >
+                        {saveContentMutation.isPending ? "Saving..." : "Save GST & MSME"}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">GST Number (GSTIN)</label>
+                        <input
+                          type="text"
+                          value={gstInput}
+                          onChange={(e) => setGstInput(e.target.value)}
+                          onBlur={(e) => saveContentMutation.mutate({ key: "gst_number", value: e.target.value.trim() })}
+                          placeholder="e.g., 33AABCT9988F1Z2"
+                          className="w-full px-3 py-2 text-xs font-mono border border-[#DEDFD5] rounded-lg bg-[#FBF8F0]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">MSME / Udyam Number</label>
+                        <input
+                          type="text"
+                          value={msmeInput}
+                          onChange={(e) => setMsmeInput(e.target.value)}
+                          onBlur={(e) => saveContentMutation.mutate({ key: "msme_number", value: e.target.value.trim() })}
+                          placeholder="e.g., UDYAM-TN-06-0000000"
+                          className="w-full px-3 py-2 text-xs font-mono border border-[#DEDFD5] rounded-lg bg-[#FBF8F0]"
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              </div>
 
-              {/* Contact Information */}
-              <div className="space-y-3 border-b border-[#DEDFD5] pb-5">
-                <h4 className="font-serif text-sm font-bold text-[#123D28]">Store Contact Details</h4>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Support Email</label>
-                    <input
-                      type="email"
-                      defaultValue={content.contact_email || "support@trinayaa.in"}
-                      onBlur={(e) => saveContentMutation.mutate({ key: "contact_email", value: e.target.value })}
-                      className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded bg-[#FBF8F0]"
-                    />
+                {/* Right Column */}
+                <div className="space-y-4">
+                  {/* Contact Information */}
+                  <div className="bg-[#FFFDF8] border border-[#DEDFD5] p-5 rounded-2xl shadow-xs space-y-3">
+                    <h4 className="font-serif text-sm font-bold text-[#123D28] border-b border-[#EFECE4] pb-2">
+                      Store Contact Details
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Support Email</label>
+                        <input
+                          type="email"
+                          defaultValue={content.contact_email || "support@trinayaa.in"}
+                          onBlur={(e) => saveContentMutation.mutate({ key: "contact_email", value: e.target.value })}
+                          className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded-lg bg-[#FBF8F0]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Customer Care Phone</label>
+                        <input
+                          type="text"
+                          defaultValue={content.contact_phone || "+91 98765 43210"}
+                          onBlur={(e) => saveContentMutation.mutate({ key: "contact_phone", value: e.target.value })}
+                          className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded-lg bg-[#FBF8F0]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">WhatsApp Business</label>
+                        <input
+                          type="text"
+                          defaultValue={content.contact_whatsapp || "+91 98765 43210"}
+                          onBlur={(e) => saveContentMutation.mutate({ key: "contact_whatsapp", value: e.target.value })}
+                          className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded-lg bg-[#FBF8F0]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Instagram URL</label>
+                        <input
+                          type="text"
+                          defaultValue={content.social_instagram || "https://instagram.com/trinayaa_botanicals"}
+                          onBlur={(e) => saveContentMutation.mutate({ key: "social_instagram", value: e.target.value })}
+                          className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded-lg bg-[#FBF8F0]"
+                        />
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Customer Care Phone</label>
-                    <input
-                      type="text"
-                      defaultValue={content.contact_phone || "+91 98765 43210"}
-                      onBlur={(e) => saveContentMutation.mutate({ key: "contact_phone", value: e.target.value })}
-                      className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded bg-[#FBF8F0]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">WhatsApp Business</label>
-                    <input
-                      type="text"
-                      defaultValue={content.contact_whatsapp || "+91 98765 43210"}
-                      onBlur={(e) => saveContentMutation.mutate({ key: "contact_whatsapp", value: e.target.value })}
-                      className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded bg-[#FBF8F0]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Instagram URL</label>
-                    <input
-                      type="text"
-                      defaultValue={content.social_instagram || "https://instagram.com/trinayaa_botanicals"}
-                      onBlur={(e) => saveContentMutation.mutate({ key: "social_instagram", value: e.target.value })}
-                      className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded bg-[#FBF8F0]"
-                    />
-                  </div>
-                </div>
-              </div>
 
-              {/* Policies */}
-              <div className="space-y-3">
-                <h4 className="font-serif text-sm font-bold text-[#123D28]">Customer Policy Documents</h4>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Shipping & Delivery Policy</label>
-                  <textarea
-                    rows={2}
-                    defaultValue={content.policy_shipping || "Orders dispatched within 24-48 hours. Express delivery across Tamil Nadu in 2-3 business days and Pan-India in 4-6 business days."}
-                    onBlur={(e) => saveContentMutation.mutate({ key: "policy_shipping", value: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded bg-[#FBF8F0]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">Returns & Refund Policy</label>
-                  <textarea
-                    rows={2}
-                    defaultValue={content.policy_returns || "Due to the hygienic nature of botanical herbs and raw powders, returns are accepted within 7 days only for damaged or incorrect deliveries."}
-                    onBlur={(e) => saveContentMutation.mutate({ key: "policy_returns", value: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded bg-[#FBF8F0]"
-                  />
+                  {/* Policies */}
+                  <div className="bg-[#FFFDF8] border border-[#DEDFD5] p-5 rounded-2xl shadow-xs space-y-3">
+                    <h4 className="font-serif text-sm font-bold text-[#123D28] border-b border-[#EFECE4] pb-2">
+                      Customer Policy Summaries
+                    </h4>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Shipping &amp; Delivery Policy</label>
+                      <textarea
+                        rows={2}
+                        defaultValue={content.policy_shipping || "Orders dispatched within 24-48 hours. Express delivery across Tamil Nadu in 2-3 business days and Pan-India in 4-6 business days."}
+                        onBlur={(e) => saveContentMutation.mutate({ key: "policy_shipping", value: e.target.value })}
+                        className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded-lg bg-[#FBF8F0]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Returns &amp; Refund Policy</label>
+                      <textarea
+                        rows={2}
+                        defaultValue={content.policy_returns || "Due to the hygienic nature of botanical herbs and raw powders, returns are accepted within 7 days only for damaged or incorrect deliveries."}
+                        onBlur={(e) => saveContentMutation.mutate({ key: "policy_returns", value: e.target.value })}
+                        className="w-full px-3 py-2 text-xs border border-[#DEDFD5] rounded-lg bg-[#FBF8F0]"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2319,197 +2404,218 @@ export default function AdminDashboard() {
           {/* 10. SETTINGS */}
           {/* ========================================== */}
           {activeTab === "settings" && (
-            <div className="bg-[#FFFDF8] border border-[#DEDFD5] p-6 rounded-xl shadow-xs space-y-4 max-w-xl">
-              <h3 className="font-serif text-lg font-bold text-[#123D28]">Store Configuration Settings</h3>
-              <div className="space-y-3 text-xs">
+            <div className="space-y-4 w-full">
+              {/* Compact Header */}
+              <div className="bg-[#FFFDF8] border border-[#DEDFD5] px-5 py-3.5 rounded-2xl shadow-xs flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <label className="block font-semibold mb-1">Store Currency</label>
-                  <input
-                    type="text"
-                    disabled
-                    value="INR (₹) · Indian Rupee"
-                    className="w-full px-3 py-2 border border-[#DEDFD5] rounded bg-gray-100 text-[#6C7167]"
-                  />
+                  <h3 className="font-serif text-lg font-bold text-[#123D28]">Store Configuration Settings</h3>
+                  <p className="text-xs text-[#6C7167]">
+                    Configure checkout rules, inventory Telegram alerts, customer loyalty rewards, and official social links.
+                  </p>
                 </div>
-                <div>
-                  <label className="block font-semibold mb-1">Free Delivery Threshold (₹)</label>
-                  <input
-                    type="number"
-                    defaultValue={799}
-                    className="w-full px-3 py-2 border border-[#DEDFD5] rounded bg-[#FBF8F0]"
-                  />
+                <span className="text-[11px] font-semibold text-[#123D28] bg-[#FBF8F0] border border-[#DEDFD5] px-3 py-1 rounded-full">
+                  Currency: INR (₹)
+                </span>
+              </div>
+
+              {/* Balanced Two-Column Grid */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+                {/* Left Column: Checkout & Inventory Controls + Rewards */}
+                <div className="space-y-4">
+                  <div className="bg-[#FFFDF8] border border-[#DEDFD5] p-5 rounded-2xl shadow-xs space-y-3 text-xs">
+                    <h4 className="font-serif text-sm font-bold text-[#123D28] border-b border-[#EFECE4] pb-2">
+                      Order, Delivery &amp; Stock Alerts
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold mb-1">Store Currency</label>
+                        <input
+                          type="text"
+                          disabled
+                          value="INR (₹) · Indian Rupee"
+                          className="w-full px-3 py-2 border border-[#DEDFD5] rounded-lg bg-gray-100 text-[#6C7167]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">Free Delivery Threshold (₹)</label>
+                        <input
+                          type="number"
+                          defaultValue={799}
+                          className="w-full px-3 py-2 border border-[#DEDFD5] rounded-lg bg-[#FBF8F0] font-semibold text-[#123D28]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="p-3 bg-[#FBF8F0] border border-[#DEDFD5] rounded-xl space-y-1.5">
+                      <label className="block font-semibold text-[#123D28]">Minimum Cash on Delivery (COD) Order Value (₹)</label>
+                      <div className="flex gap-2">
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={minCodValue}
+                          onChange={(e) => setMinCodValue(e.target.value)}
+                          placeholder="150"
+                          className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded-lg bg-white font-bold text-[#123D28]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const val = parseFloat(minCodValue);
+                            if (isNaN(val) || val < 0) {
+                              toast.error("Please enter a valid non-negative number.");
+                              return;
+                            }
+                            setMinCodMutation.mutate({ minimumCodOrderValue: val });
+                          }}
+                          disabled={setMinCodMutation.isPending}
+                          className="dark-button text-xs py-1.5 px-4 shrink-0"
+                        >
+                          {setMinCodMutation.isPending ? "Saving..." : "Save Setting"}
+                        </button>
+                      </div>
+                      <span className="text-[10px] text-[#6C7167] block">
+                        Orders below this merchandise value are ineligible for COD (Default: ₹150).
+                      </span>
+                    </div>
+
+                    <div className="p-3 bg-[#FBF8F0] border border-[#DEDFD5] rounded-xl space-y-1.5">
+                      <label className="block font-semibold text-[#123D28]">Low-Stock Telegram Alert Threshold (Units)</label>
+                      <div className="flex gap-2">
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={thresholdInputVal}
+                          onChange={(e) => setThresholdInputVal(e.target.value)}
+                          placeholder="10"
+                          className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded-lg bg-white font-bold text-[#123D28]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const val = parseInt(thresholdInputVal, 10);
+                            if (isNaN(val) || val < 0) {
+                              toast.error("Please enter a valid non-negative integer for stock threshold.");
+                              return;
+                            }
+                            setLowStockThresholdMutation.mutate({ threshold: val });
+                          }}
+                          disabled={setLowStockThresholdMutation.isPending}
+                          className="dark-button text-xs py-1.5 px-4 shrink-0"
+                        >
+                          {setLowStockThresholdMutation.isPending ? "Saving..." : "Save Setting"}
+                        </button>
+                      </div>
+                      <span className="text-[10px] text-[#6C7167] block">
+                        Sends a Telegram alert when product stock drops to or below this count (Default: 10 units).
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="p-3 bg-[#FBF8F0] border border-[#DEDFD5] rounded space-y-2">
-                  <label className="block font-semibold text-[#123D28]">Minimum Cash on Delivery (COD) Order Value (₹)</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={minCodValue}
-                      onChange={(e) => setMinCodValue(e.target.value)}
-                      placeholder="150"
-                      className="w-full px-3 py-2 border border-[#DEDFD5] rounded bg-white font-bold text-[#123D28]"
-                    />
+                {/* Right Column: Rewards Programme + Social Links */}
+                <div className="space-y-4 text-xs">
+                  <div className="bg-[#FFFDF8] border border-[#DEDFD5] p-5 rounded-2xl shadow-xs space-y-3">
+                    <div className="flex items-center justify-between border-b border-[#EFECE4] pb-2">
+                      <div>
+                        <h4 className="font-serif text-sm font-bold text-[#123D28]">Customer Rewards &amp; Loyalty Programme</h4>
+                        <span className="text-[10px] text-[#6C7167]">Configure review point awards and free product redemption threshold.</span>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={rewardsEnabledInput}
+                          onChange={(e) => {
+                            const val = e.target.checked;
+                            setRewardsEnabledInput(val);
+                            setRewardsSettingsMutation.mutate({ rewardsEnabled: val });
+                          }}
+                          className="sr-only peer"
+                        />
+                        <div className="w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#123D28]"></div>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-[11px] mb-1">Feedback Points per Approved Review</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={feedbackPointsInput}
+                          onChange={(e) => setFeedbackPointsInput(e.target.value)}
+                          className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded-lg bg-[#FBF8F0] text-xs font-bold text-[#123D28]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-[11px] mb-1">Free Product Points Threshold</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={thresholdPointsInput}
+                          onChange={(e) => setThresholdPointsInput(e.target.value)}
+                          className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded-lg bg-[#FBF8F0] text-xs font-bold text-[#123D28]"
+                        />
+                      </div>
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => {
-                        const val = parseFloat(minCodValue);
-                        if (isNaN(val) || val < 0) {
-                          toast.error("Please enter a valid non-negative number.");
+                        const fb = parseInt(feedbackPointsInput, 10);
+                        const th = parseInt(thresholdPointsInput, 10);
+                        if (isNaN(fb) || fb < 0) {
+                          toast.error("Feedback points must be a non-negative integer.");
                           return;
                         }
-                        setMinCodMutation.mutate({ minimumCodOrderValue: val });
-                      }}
-                      disabled={setMinCodMutation.isPending}
-                      className="dark-button text-xs py-2 px-4 shrink-0"
-                    >
-                      {setMinCodMutation.isPending ? "Saving..." : "Save Setting"}
-                    </button>
-                  </div>
-                  <span className="text-[10px] text-[#6C7167] block">
-                    Orders with merchandise value below this threshold will not be eligible for Cash on Delivery. (Default: ₹150).
-                  </span>
-                </div>
-                <div className="p-3 bg-[#FBF8F0] border border-[#DEDFD5] rounded space-y-2">
-                  <label className="block font-semibold text-[#123D28]">Low-Stock Telegram Alert Threshold (Units)</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={thresholdInputVal}
-                      onChange={(e) => setThresholdInputVal(e.target.value)}
-                      placeholder="10"
-                      className="w-full px-3 py-2 border border-[#DEDFD5] rounded bg-white font-bold text-[#123D28]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const val = parseInt(thresholdInputVal, 10);
-                        if (isNaN(val) || val < 0) {
-                          toast.error("Please enter a valid non-negative integer for stock threshold.");
+                        if (isNaN(th) || th <= 0) {
+                          toast.error("Free product threshold must be at least 1 point.");
                           return;
                         }
-                        setLowStockThresholdMutation.mutate({ threshold: val });
+                        setRewardsSettingsMutation.mutate({
+                          rewardsEnabled: rewardsEnabledInput,
+                          feedbackRewardPoints: fb,
+                          freeProductRewardThreshold: th,
+                        });
                       }}
-                      disabled={setLowStockThresholdMutation.isPending}
-                      className="dark-button text-xs py-2 px-4 shrink-0"
+                      disabled={setRewardsSettingsMutation.isPending}
+                      className="dark-button text-xs py-1.5 px-4"
                     >
-                      {setLowStockThresholdMutation.isPending ? "Saving..." : "Save Setting"}
+                      {setRewardsSettingsMutation.isPending ? "Saving..." : "Save Rewards Configuration"}
                     </button>
                   </div>
-                  <span className="text-[10px] text-[#6C7167] block">
-                    Automated Telegram notification is sent to authorized administrators whenever a product's available stock drops to or below this count (Default: 10 units).
-                  </span>
-                </div>
 
-                <div className="p-4 bg-[#FBF8F0] border border-[#DEDFD5] rounded space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <label className="block font-semibold text-[#123D28]">Customer Rewards & Loyalty Programme</label>
-                      <span className="text-[10px] text-[#6C7167]">Configure point awards for customer feedback and threshold for free product redemptions.</span>
-                    </div>
-                    <label className="relative inline-flex items-center cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={rewardsEnabledInput}
-                        onChange={(e) => {
-                          const val = e.target.checked;
-                          setRewardsEnabledInput(val);
-                          setRewardsSettingsMutation.mutate({ rewardsEnabled: val });
-                        }}
-                        className="sr-only peer"
-                      />
-                      <div className="w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#123D28]"></div>
-                    </label>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                    <div>
-                      <label className="block font-semibold text-[11px] mb-1">Feedback Points per Approved Review</label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={feedbackPointsInput}
-                        onChange={(e) => setFeedbackPointsInput(e.target.value)}
-                        className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded bg-white text-xs font-bold text-[#123D28]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-[11px] mb-1">Free Product Points Threshold</label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={thresholdPointsInput}
-                        onChange={(e) => setThresholdPointsInput(e.target.value)}
-                        className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded bg-white text-xs font-bold text-[#123D28]"
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const fb = parseInt(feedbackPointsInput, 10);
-                      const th = parseInt(thresholdPointsInput, 10);
-                      if (isNaN(fb) || fb < 0) {
-                        toast.error("Feedback points must be a non-negative integer.");
-                        return;
-                      }
-                      if (isNaN(th) || th <= 0) {
-                        toast.error("Free product threshold must be at least 1 point.");
-                        return;
-                      }
-                      setRewardsSettingsMutation.mutate({
-                        rewardsEnabled: rewardsEnabledInput,
-                        feedbackRewardPoints: fb,
-                        freeProductRewardThreshold: th,
-                      });
-                    }}
-                    disabled={setRewardsSettingsMutation.isPending}
-                    className="dark-button text-xs py-1.5 px-4"
-                  >
-                    {setRewardsSettingsMutation.isPending ? "Saving..." : "Save Rewards Configuration"}
-                  </button>
-                </div>
-
-                {/* Phase 8: Social Links & WhatsApp Configuration */}
-                <div className="p-4 bg-[#FBF8F0] border border-[#DEDFD5] rounded space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <label className="block font-semibold text-[#123D28]">Social Media &amp; WhatsApp Links</label>
+                  {/* Phase 8: Social Links & WhatsApp Configuration */}
+                  <div className="bg-[#FFFDF8] border border-[#DEDFD5] p-5 rounded-2xl shadow-xs space-y-3">
+                    <div className="border-b border-[#EFECE4] pb-2">
+                      <h4 className="font-serif text-sm font-bold text-[#123D28]">Social Media &amp; WhatsApp Links</h4>
                       <span className="text-[10px] text-[#6C7167]">
                         Manage public storefront footer social links (Instagram, Facebook, and WhatsApp).
                       </span>
                     </div>
-                  </div>
 
-                  <div className="space-y-3 pt-1 text-xs">
-                    <div>
-                      <label className="block font-semibold mb-1">Instagram URL</label>
-                      <input
-                        type="url"
-                        value={instagramInput}
-                        onChange={(e) => setInstagramInput(e.target.value)}
-                        placeholder="https://www.instagram.com/trinayaa_botanicals"
-                        className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded bg-white text-xs font-mono"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block font-semibold mb-1">Facebook URL</label>
-                      <input
-                        type="url"
-                        value={facebookInput}
-                        onChange={(e) => setFacebookInput(e.target.value)}
-                        placeholder="https://www.facebook.com/trinayaa.enterprises"
-                        className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded bg-white text-xs font-mono"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <label className="block font-semibold mb-1">Instagram URL</label>
+                        <input
+                          type="url"
+                          value={instagramInput}
+                          onChange={(e) => setInstagramInput(e.target.value)}
+                          placeholder="https://www.instagram.com/trinayaa_botanicals"
+                          className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded-lg bg-[#FBF8F0] text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">Facebook URL</label>
+                        <input
+                          type="url"
+                          value={facebookInput}
+                          onChange={(e) => setFacebookInput(e.target.value)}
+                          placeholder="https://www.facebook.com/trinayaa.enterprises"
+                          className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded-lg bg-[#FBF8F0] text-xs font-mono"
+                        />
+                      </div>
                       <div>
                         <label className="block font-semibold mb-1">WhatsApp Business Phone</label>
                         <input
@@ -2517,7 +2623,7 @@ export default function AdminDashboard() {
                           value={whatsappPhoneInput}
                           onChange={(e) => setWhatsappPhoneInput(e.target.value)}
                           placeholder="+91 94422 18990"
-                          className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded bg-white text-xs font-mono"
+                          className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded-lg bg-[#FBF8F0] text-xs font-mono"
                         />
                       </div>
                       <div>
@@ -2527,13 +2633,13 @@ export default function AdminDashboard() {
                           value={whatsappMsgInput}
                           onChange={(e) => setWhatsappMsgInput(e.target.value)}
                           placeholder="Hello TRINAYAA, I would like to inquire about..."
-                          className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded bg-white text-xs"
+                          className="w-full px-3 py-1.5 border border-[#DEDFD5] rounded-lg bg-[#FBF8F0] text-xs"
                         />
                       </div>
                     </div>
 
                     {socialConfigData?.whatsappUrl && (
-                      <div className="p-2.5 bg-white rounded border border-[#EFECE4] text-[11px] font-mono text-[#123D28] flex items-center justify-between gap-2 overflow-hidden">
+                      <div className="p-2 bg-[#FBF8F0] rounded-lg border border-[#EFECE4] text-[11px] font-mono text-[#123D28] flex items-center justify-between gap-2 overflow-hidden">
                         <span className="truncate">Live WhatsApp Link: {socialConfigData.whatsappUrl}</span>
                         <a
                           href={socialConfigData.whatsappUrl}
@@ -2582,6 +2688,7 @@ export default function AdminDashboard() {
           {activeTab === "feedback" && <CustomerFeedbackTab />}
           {activeTab === "rewards" && <RewardsTab />}
           {activeTab === "policies" && <PolicyCmsTab />}
+          {activeTab === "certificates" && <CertificatesAdminTab />}
           {activeTab === "admins" && <AdminUsersTab />}
           {activeTab === "retail_ops" && <RetailOpsTab />}
           {activeTab === "retail_finance" && <RetailFinanceTab />}

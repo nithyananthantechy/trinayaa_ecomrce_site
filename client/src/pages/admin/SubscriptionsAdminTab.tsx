@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import {
@@ -23,6 +23,8 @@ import {
   X,
   CreditCard,
   Truck,
+  Minus,
+  Plus,
 } from "lucide-react";
 
 export default function SubscriptionsAdminTab() {
@@ -34,6 +36,7 @@ export default function SubscriptionsAdminTab() {
   // Modals / action states
   const [actionType, setActionType] = useState<"pause" | "resume" | "skip" | "cancel" | null>(null);
   const [actionReason, setActionReason] = useState("");
+  const [editQuantity, setEditQuantity] = useState<number>(1);
 
   // Data queries
   const statsQuery = trpc.admin.subscriptions.getStats.useQuery();
@@ -58,6 +61,12 @@ export default function SubscriptionsAdminTab() {
     { enabled: Boolean(selectedSubId) }
   );
   const selectedSub = detailQuery.data;
+
+  useEffect(() => {
+    if (selectedSub?.quantity) {
+      setEditQuantity(Number(selectedSub.quantity));
+    }
+  }, [selectedSub?.id, selectedSub?.quantity]);
 
   // Mutations
   const processDueMutation = trpc.admin.subscriptions.processDueCycles.useMutation({
@@ -116,6 +125,16 @@ export default function SubscriptionsAdminTab() {
       setActionType(null);
     },
     onError: (err: any) => toast.error(err.message),
+  });
+
+  const updateQuantityMutation = trpc.admin.subscriptions.updateQuantity.useMutation({
+    onSuccess: (updated: any) => {
+      toast.success(`Quantity updated to ${updated?.quantity ?? ""} (Cycle total ₹${updated?.totalPerCycle ?? ""})`);
+      listQuery.refetch();
+      statsQuery.refetch();
+      if (selectedSubId) detailQuery.refetch();
+    },
+    onError: (err: any) => toast.error(err.message || "Failed to update quantity"),
   });
 
   const handleProcessDueCycles = () => {
@@ -290,7 +309,44 @@ export default function SubscriptionsAdminTab() {
                       <div className="text-[11px] text-gray-500">{sub.variantLabel || "Standard"}</div>
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
-                      <span className="font-semibold">{sub.quantity}x</span> · <span className="font-bold text-[#123D28]">₹{sub.totalPerCycle}</span>
+                      <div className="flex items-center gap-2">
+                        {sub.status !== "CANCELLED" ? (
+                          <div className="inline-flex items-center rounded-lg border border-gray-300 bg-white overflow-hidden">
+                            <button
+                              type="button"
+                              title="Decrease quantity"
+                              disabled={sub.quantity <= 1 || updateQuantityMutation.isPending}
+                              onClick={() =>
+                                updateQuantityMutation.mutate({
+                                  id: sub.id,
+                                  quantity: Math.max(1, Number(sub.quantity) - 1),
+                                })
+                              }
+                              className="px-1.5 py-1 text-gray-600 hover:bg-gray-100 disabled:opacity-40"
+                            >
+                              <Minus size={11} />
+                            </button>
+                            <span className="px-2 font-bold text-[#123D28] text-[11px]">{sub.quantity}x</span>
+                            <button
+                              type="button"
+                              title="Increase quantity"
+                              disabled={sub.quantity >= 100 || updateQuantityMutation.isPending}
+                              onClick={() =>
+                                updateQuantityMutation.mutate({
+                                  id: sub.id,
+                                  quantity: Math.min(100, Number(sub.quantity) + 1),
+                                })
+                              }
+                              className="px-1.5 py-1 text-gray-600 hover:bg-gray-100 disabled:opacity-40"
+                            >
+                              <Plus size={11} />
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="font-semibold">{sub.quantity}x</span>
+                        )}
+                        <span className="font-bold text-[#123D28]">₹{sub.totalPerCycle}</span>
+                      </div>
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap text-gray-700">
                       {formatFrequency(sub.frequency)}
@@ -359,14 +415,73 @@ export default function SubscriptionsAdminTab() {
             <div className="p-6 overflow-y-auto space-y-6 text-xs text-gray-800">
               {/* Top Overview Cards */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div className="p-3 bg-white rounded-xl border border-gray-200 space-y-1">
+                <div className="p-3 bg-white rounded-xl border border-gray-200 space-y-1.5">
                   <div className="font-bold text-[#123D28] flex items-center gap-1">
                     <Package size={14} /> Product &amp; Variant
                   </div>
                   <div className="font-bold text-gray-900">{selectedSub.productName}</div>
                   <div className="text-gray-500">Pack: {selectedSub.variantLabel || "100g"} · SKU: {selectedSub.productSku}</div>
-                  <div className="text-gray-700">Quantity: {selectedSub.quantity} unit(s)</div>
-                  <div className="text-emerald-800 font-bold">Cycle Total: ₹{selectedSub.totalPerCycle}</div>
+                  <div className="text-gray-600">Unit Price: ₹{selectedSub.unitPrice}</div>
+                  {selectedSub.status !== "CANCELLED" ? (
+                    <div className="pt-1 flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-gray-700">Quantity:</span>
+                      <div className="inline-flex items-center border border-gray-300 rounded-lg bg-[#FAF7EB] overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setEditQuantity((q) => Math.max(1, q - 1))}
+                          disabled={editQuantity <= 1 || updateQuantityMutation.isPending}
+                          className="w-7 h-7 flex items-center justify-center hover:bg-gray-200 disabled:opacity-40"
+                        >
+                          <Minus size={12} />
+                        </button>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={editQuantity}
+                          onChange={(e) => {
+                            const val = parseInt(e.target.value, 10);
+                            setEditQuantity(Number.isNaN(val) ? 1 : Math.max(1, Math.min(100, val)));
+                          }}
+                          className="w-11 text-center font-bold text-xs bg-white py-1 border-x border-gray-300"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setEditQuantity((q) => Math.min(100, q + 1))}
+                          disabled={editQuantity >= 100 || updateQuantityMutation.isPending}
+                          className="w-7 h-7 flex items-center justify-center hover:bg-gray-200 disabled:opacity-40"
+                        >
+                          <Plus size={12} />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={editQuantity === selectedSub.quantity || updateQuantityMutation.isPending}
+                        onClick={() =>
+                          updateQuantityMutation.mutate({
+                            id: selectedSub.id,
+                            quantity: editQuantity,
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-[#123D28] hover:bg-[#0B2518] disabled:opacity-40 text-white font-bold text-[11px] transition-colors"
+                      >
+                        {updateQuantityMutation.isPending ? "Saving..." : "Save Qty"}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="text-gray-700">Quantity: {selectedSub.quantity} unit(s)</div>
+                  )}
+                  <div className="text-emerald-800 font-bold">
+                    Cycle Total: ₹{selectedSub.totalPerCycle}
+                    {editQuantity !== selectedSub.quantity && selectedSub.status !== "CANCELLED" && (
+                      <span className="ml-1.5 text-[11px] font-normal text-amber-700">
+                        (New: ₹
+                        {Math.round(selectedSub.unitPrice * editQuantity * 100) / 100 +
+                          (Math.round(selectedSub.unitPrice * editQuantity * 100) / 100 >= 799 ? 0 : 60)}
+                        )
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="p-3 bg-white rounded-xl border border-gray-200 space-y-1">

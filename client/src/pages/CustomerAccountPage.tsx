@@ -499,13 +499,26 @@ export default function CustomerAccountPage() {
     return (
       <div className="min-h-screen bg-[#FAF7EB] flex flex-col font-sans">
         <header className="border-b border-[#E2DBCB] bg-[#FCFBF7] py-3.5 px-4 sm:px-8">
-          <div className="max-w-7xl mx-auto flex items-center justify-between">
-            <Link href="/" className="inline-block">
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
+            <Link href="/" className="inline-block shrink-0">
               <BrandMark />
             </Link>
-            <Link href="/products" className="text-xs sm:text-sm font-semibold text-[#123D28] hover:text-[#8C6D3F]">
-              Browse Products
-            </Link>
+            <nav className="hidden md:flex items-center gap-5 text-sm font-serif text-[#123D28]" aria-label="Primary navigation">
+              <Link href="/" className="hover:text-[#8C6D3F] transition-colors">Home</Link>
+              <Link href="/products" className="hover:text-[#8C6D3F] transition-colors">Products</Link>
+              <Link href="/bulk-enquiry" className="hover:text-[#8C6D3F] transition-colors">Bulk Enquiry</Link>
+              <Link href="/product-enquiry" className="hover:text-[#8C6D3F] transition-colors font-semibold">New Product Enquiry</Link>
+              <Link href="/about" className="hover:text-[#8C6D3F] transition-colors">About</Link>
+              <Link href="/contact" className="hover:text-[#8C6D3F] transition-colors">Contact</Link>
+            </nav>
+            <div className="flex items-center gap-3">
+              <Link href="/product-enquiry" className="md:hidden text-xs font-semibold text-[#123D28] hover:text-[#8C6D3F]">
+                New Product Enquiry
+              </Link>
+              <Link href="/products" className="text-xs sm:text-sm font-semibold text-[#123D28] hover:text-[#8C6D3F]">
+                Browse Products
+              </Link>
+            </div>
           </div>
         </header>
 
@@ -675,20 +688,45 @@ export default function CustomerAccountPage() {
     );
   }
 
+  const accountTabs: { id: AccountTab; label: string; badge?: string | number; icon: any }[] = [
+    { id: "profile", label: "My Profile", icon: User },
+    { id: "addresses", label: "Saved Addresses", badge: addresses.length, icon: MapPin },
+    { id: "orders", label: "My Orders", badge: orders.length, icon: ShoppingBag },
+    { id: "subscriptions", label: "My Subscriptions", badge: subscriptions.length, icon: Repeat },
+    { id: "returns", label: "Returns & RMAs", badge: myReturns.length, icon: RotateCcw },
+    { id: "wishlist", label: "My Wishlist", badge: wishlistItems.length, icon: Heart },
+    { id: "tickets", label: "Support Helpdesk", badge: myTickets.length, icon: LifeBuoy },
+    { id: "feedback", label: "Feedback & Reviews", icon: Star },
+    { id: "rewards", label: "My Rewards", badge: `${rewardsOverview?.balance ?? 0} pts`, icon: Award },
+    { id: "enquiries", label: "Product Enquiries", badge: myEnquiries.length, icon: PackageSearch },
+    { id: "security", label: "Login & Security", icon: KeyRound },
+  ];
+
   return (
     <div className="min-h-screen bg-[#FAF7EB] text-[#1A261D] flex flex-col font-sans">
       {/* Top Announcement */}
-      <div className="bg-[#123D28] text-white text-[11px] py-1.5 px-4 text-center font-medium tracking-wide">
+      <div className="bg-[#123D28] text-white text-[11px] py-1 px-4 text-center font-medium tracking-wide">
         🌿 100% Pure Botanical Powders &amp; Herbs · Customer Wellness Portal
       </div>
 
       {/* Main Header */}
       <header className="border-b border-[#E2DBCB] bg-[#FCFBF7] sticky top-0 z-30 shadow-2xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between">
-          <Link href="/" className="inline-block">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4">
+          <Link href="/" className="inline-block shrink-0">
             <BrandMark />
           </Link>
-          <div className="flex items-center gap-3 sm:gap-4">
+          <nav className="hidden lg:flex items-center gap-5 text-[13px] font-serif text-[#123D28]" aria-label="Primary navigation">
+            <Link href="/" className="hover:text-[#8C6D3F] transition-colors">Home</Link>
+            <Link href="/products" className="hover:text-[#8C6D3F] transition-colors">Products</Link>
+            <Link href="/bulk-enquiry" className="hover:text-[#8C6D3F] transition-colors">Bulk Enquiry</Link>
+            <Link href="/product-enquiry" className="hover:text-[#8C6D3F] transition-colors font-semibold">New Product Enquiry</Link>
+            <Link href="/about" className="hover:text-[#8C6D3F] transition-colors">About</Link>
+            <Link href="/contact" className="hover:text-[#8C6D3F] transition-colors">Contact</Link>
+          </nav>
+          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+            <Link href="/product-enquiry" className="lg:hidden text-xs font-semibold text-[#123D28] hover:text-[#8C6D3F] transition-colors">
+              New Product Enquiry
+            </Link>
             <Link href="/products" className="text-xs sm:text-sm font-semibold text-[#123D28] hover:text-[#8C6D3F] transition-colors">
               Shop Catalogue
             </Link>
@@ -704,79 +742,148 @@ export default function CustomerAccountPage() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8">
-        {/* Breadcrumb */}
-        <nav className="text-xs text-[#6C7167] mb-4 flex items-center gap-1.5" aria-label="Breadcrumb">
-          <Link href="/" className="hover:underline">Home</Link>
-          <ChevronRight size={13} />
-          <span className="font-bold text-[#123D28]">My Account</span>
-        </nav>
-
-        {/* User Welcome Card */}
-        <div className="bg-white rounded-3xl border border-[#DEDFD5] p-6 sm:p-8 mb-8 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-[#123D28] text-[#FBF8F0] font-serif font-bold text-2xl flex items-center justify-center shadow-xs">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 sm:py-5">
+        {/* Compact Account Summary Bar + Breadcrumb */}
+        <div className="bg-white rounded-2xl border border-[#DEDFD5] px-4 py-3 sm:px-5 sm:py-3.5 mb-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-[#123D28] text-[#FBF8F0] font-serif font-bold text-xl flex items-center justify-center shadow-xs shrink-0">
               {currentUser.name?.[0] || "U"}
             </div>
-            <div>
-              <span className="text-[10px] uppercase font-bold tracking-widest text-[#AE6A2B] block">
-                {currentUser.role === "ADMIN" || currentUser.role === "SUPER_ADMIN" ? "Store Administrator" : "Verified Customer"}
-              </span>
-              <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#123D28]">
-                {currentUser.name}
-              </h1>
-              <div className="flex flex-wrap items-center gap-3 text-xs text-[#6C7167] mt-1">
-                <span className="flex items-center gap-1"><Mail size={13} /> {currentUser.email}</span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <nav className="text-[#6C7167] flex items-center gap-1" aria-label="Breadcrumb">
+                  <Link href="/" className="hover:underline">Home</Link>
+                  <ChevronRight size={11} />
+                  <span className="font-semibold text-[#123D28]">My Account</span>
+                </nav>
+                <span className="text-[#DEDFD5]">·</span>
+                <span className="uppercase font-bold tracking-wider text-[#AE6A2B]">
+                  {currentUser.role === "ADMIN" || currentUser.role === "SUPER_ADMIN" ? "Store Administrator" : "Verified Customer"}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 mt-0.5">
+                <h1 className="font-serif text-xl sm:text-2xl font-bold text-[#123D28] truncate">
+                  {currentUser.name}
+                </h1>
+                <span className="text-xs text-[#6C7167] flex items-center gap-1">
+                  <Mail size={12} /> {currentUser.email}
+                </span>
                 {currentUser.phone && (
-                  <span className="flex items-center gap-1"><Phone size={13} /> +91 {currentUser.phone}</span>
+                  <span className="text-xs text-[#6C7167] flex items-center gap-1">
+                    <Phone size={12} /> +91 {currentUser.phone}
+                  </span>
                 )}
               </div>
             </div>
           </div>
 
-          {currentUser.role === "ADMIN" && (
-            <Link href="/admin" className="py-2.5 px-4 bg-[#E8BF83] hover:bg-[#D4AF37] text-[#123D28] font-bold text-xs rounded-xl transition-colors shadow-2xs self-start sm:self-auto flex items-center gap-1.5">
-              <ShieldCheck size={15} />
-              <span>Open Admin Portal &rarr;</span>
-            </Link>
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab("orders")}
+              className="px-2.5 py-1.5 rounded-lg bg-[#FAF7EB] border border-[#E5DECF] text-[11px] font-semibold text-[#123D28] hover:border-[#123D28] transition-colors"
+            >
+              Orders: <strong>{orders.length}</strong>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("subscriptions")}
+              className="px-2.5 py-1.5 rounded-lg bg-[#FAF7EB] border border-[#E5DECF] text-[11px] font-semibold text-[#123D28] hover:border-[#123D28] transition-colors"
+            >
+              Subs: <strong>{subscriptions.length}</strong>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("rewards")}
+              className="px-2.5 py-1.5 rounded-lg bg-[#FAF7EB] border border-[#E5DECF] text-[11px] font-semibold text-[#AE6A2B] hover:border-[#AE6A2B] transition-colors"
+            >
+              Points: <strong>{rewardsOverview?.balance ?? 0}</strong>
+            </button>
+            {(currentUser.role === "ADMIN" || currentUser.role === "SUPER_ADMIN") && (
+              <Link
+                href="/admin"
+                className="py-1.5 px-3.5 bg-[#E8BF83] hover:bg-[#D4AF37] text-[#123D28] font-bold text-xs rounded-xl transition-colors shadow-2xs flex items-center gap-1.5"
+              >
+                <ShieldCheck size={14} />
+                <span>Open Admin Portal &rarr;</span>
+              </Link>
+            )}
+          </div>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="flex border-b border-[#DEDFD5] mb-6 overflow-x-auto scrollbar-none text-xs font-bold gap-2">
-          {[
-            { id: "profile" as AccountTab, label: "My Profile", icon: User },
-            { id: "addresses" as AccountTab, label: `Saved Addresses (${addresses.length})`, icon: MapPin },
-            { id: "orders" as AccountTab, label: `My Orders (${orders.length})`, icon: ShoppingBag },
-            { id: "subscriptions" as AccountTab, label: `My Subscriptions (${subscriptions.length})`, icon: Repeat },
-            { id: "returns" as AccountTab, label: `Returns & RMAs (${myReturns.length})`, icon: RotateCcw },
-            { id: "wishlist" as AccountTab, label: `My Wishlist (${wishlistItems.length})`, icon: Heart },
-            { id: "tickets" as AccountTab, label: `Support Helpdesk (${myTickets.length})`, icon: LifeBuoy },
-            { id: "feedback" as AccountTab, label: "Feedback & Reviews", icon: Star },
-            { id: "rewards" as AccountTab, label: `My Rewards (${rewardsOverview?.balance ?? 0} pts)`, icon: Award },
-            { id: "enquiries" as AccountTab, label: `Product Enquiries (${myEnquiries.length})`, icon: PackageSearch },
-            { id: "security" as AccountTab, label: "Login & Security", icon: KeyRound },
-          ].map(({ id, label, icon: Icon }) => (
+        {/* Mobile / Tablet Wrapped Navigation (No Horizontal Scrollbar) */}
+        <div className="lg:hidden flex flex-wrap gap-1.5 mb-4" aria-label="Account sections">
+          {accountTabs.map(({ id, label, badge, icon: Icon }) => (
             <button
               key={id}
+              type="button"
               onClick={() => setActiveTab(id)}
-              className={`pb-3 px-4 transition-all flex items-center gap-2 whitespace-nowrap ${
+              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition-all flex items-center gap-1.5 ${
                 activeTab === id
-                  ? "border-b-2 border-[#123D28] text-[#123D28] font-bold"
-                  : "text-[#6C7167] hover:text-[#123D28]"
+                  ? "bg-[#123D28] text-white border-[#123D28] shadow-2xs"
+                  : "bg-white text-[#4F554B] border-[#DEDFD5] hover:border-[#123D28] hover:text-[#123D28]"
               }`}
             >
-              <Icon size={15} />
+              <Icon size={13} />
               <span>{label}</span>
+              {badge !== undefined && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                    activeTab === id ? "bg-white/20 text-white" : "bg-[#FAF7EB] text-[#123D28]"
+                  }`}
+                >
+                  {badge}
+                </span>
+              )}
             </button>
           ))}
         </div>
+
+        {/* Desktop Two-Column Workspace: All Navigation Visible Left + Active Panel Right */}
+        <div className="grid grid-cols-1 lg:grid-cols-[248px_1fr] gap-5 items-start">
+          {/* Desktop Vertical Sidebar Navigation */}
+          <aside className="hidden lg:block bg-white rounded-2xl border border-[#DEDFD5] p-2 shadow-xs" aria-label="Account menu">
+            <nav className="space-y-0.5">
+              {accountTabs.map(({ id, label, badge, icon: Icon }) => {
+                const isActive = activeTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setActiveTab(id)}
+                    className={`w-full px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 text-left transition-all ${
+                      isActive
+                        ? "bg-[#123D28] text-white shadow-2xs"
+                        : "text-[#4F554B] hover:bg-[#FAF7EB] hover:text-[#123D28]"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Icon size={14} className="shrink-0" />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    {badge !== undefined && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                          isActive ? "bg-white/15 text-white" : "bg-[#FAF7EB] text-[#123D28]"
+                        }`}
+                      >
+                        {badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </aside>
+
+          {/* Active Tab Workspace */}
+          <div className="min-w-0 w-full space-y-4">
 
         {/* ======================================================== */}
         {/* TAB 1: PROFILE MANAGEMENT */}
         {/* ======================================================== */}
         {activeTab === "profile" && (
-          <div className="bg-white rounded-3xl border border-[#DEDFD5] p-6 sm:p-8 max-w-2xl shadow-xs space-y-6">
+          <div className="bg-white rounded-2xl border border-[#DEDFD5] p-5 sm:p-6 shadow-xs space-y-5">
             <div className="flex items-center justify-between pb-4 border-b border-[#EFECE4]">
               <div>
                 <h2 className="font-serif text-lg font-bold text-[#123D28]">Personal Information</h2>
@@ -869,8 +976,8 @@ export default function CustomerAccountPage() {
         {/* TAB 2: ADDRESS BOOK */}
         {/* ======================================================== */}
         {activeTab === "addresses" && (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-[#DEDFD5] shadow-xs">
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-[#DEDFD5] shadow-xs">
               <div>
                 <h2 className="font-serif text-lg font-bold text-[#123D28]">Saved Delivery Addresses</h2>
                 <p className="text-xs text-[#6C7167] mt-0.5">
@@ -888,7 +995,7 @@ export default function CustomerAccountPage() {
             </div>
 
             {addresses.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-[#DEDFD5] p-12 text-center space-y-3">
+              <div className="bg-white rounded-2xl border border-[#DEDFD5] py-8 px-6 text-center space-y-3">
                 <MapPin size={36} className="mx-auto text-slate-300" />
                 <h3 className="font-serif text-lg font-bold text-[#123D28]">No saved addresses yet</h3>
                 <p className="text-xs text-[#6C7167] max-w-sm mx-auto">
@@ -990,8 +1097,8 @@ export default function CustomerAccountPage() {
         {/* TAB: SUBSCRIPTIONS & RECURRING DELIVERIES (PHASE 7) */}
         {/* ======================================================== */}
         {activeTab === "subscriptions" && (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-[#EFECE4] gap-2">
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-white p-4 rounded-2xl border border-[#DEDFD5] shadow-xs gap-2">
               <div>
                 <h2 className="font-serif text-xl font-bold text-[#123D28] flex items-center gap-2">
                   <Repeat size={20} className="text-[#AE6A2B]" /> My Botanical Subscriptions
@@ -1009,7 +1116,7 @@ export default function CustomerAccountPage() {
             </div>
 
             {subscriptions.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-[#DEDFD5] p-12 text-center max-w-lg mx-auto shadow-xs space-y-3">
+              <div className="bg-white rounded-2xl border border-[#DEDFD5] py-8 px-6 text-center shadow-xs space-y-3">
                 <div className="w-14 h-14 bg-[#FAF7EB] text-[#123D28] rounded-full flex items-center justify-center mx-auto">
                   <Repeat size={28} />
                 </div>
@@ -1399,8 +1506,8 @@ export default function CustomerAccountPage() {
         )}
 
         {activeTab === "returns" && (
-          <div className="space-y-6">
-            <div className="bg-white p-5 rounded-2xl border border-[#DEDFD5] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-4">
+            <div className="bg-white p-4 rounded-2xl border border-[#DEDFD5] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="font-serif text-lg font-bold text-[#123D28]">Customer Returns & RMA Requests</h2>
                 <p className="text-xs text-[#6C7167] mt-0.5">
@@ -1418,7 +1525,7 @@ export default function CustomerAccountPage() {
             </div>
 
             {myReturns.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-[#DEDFD5] p-12 text-center space-y-3">
+              <div className="bg-white rounded-2xl border border-[#DEDFD5] py-8 px-6 text-center space-y-3">
                 <RotateCcw size={36} className="mx-auto text-slate-300" />
                 <h3 className="font-serif text-lg font-bold text-[#123D28]">No Return Requests</h3>
                 <p className="text-xs text-[#6C7167] max-w-sm mx-auto">
@@ -1514,16 +1621,21 @@ export default function CustomerAccountPage() {
         {/* TAB 3: ORDER HISTORY */}
         {/* ======================================================== */}
         {activeTab === "orders" && (
-          <div className="space-y-6">
-            <div className="bg-white p-5 rounded-2xl border border-[#DEDFD5] shadow-xs">
-              <h2 className="font-serif text-lg font-bold text-[#123D28]">Previous Orders</h2>
-              <p className="text-xs text-[#6C7167] mt-0.5">
-                Review your order details, delivery tracking status, and dispatched items.
-              </p>
+          <div className="space-y-4">
+            <div className="bg-white p-4 rounded-2xl border border-[#DEDFD5] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="font-serif text-lg font-bold text-[#123D28]">Previous Orders</h2>
+                <p className="text-xs text-[#6C7167] mt-0.5">
+                  Review your order details, delivery tracking status, and dispatched items.
+                </p>
+              </div>
+              <Link href="/products" className="py-1.5 px-3.5 bg-[#FAF7EB] hover:bg-[#EFECE4] border border-[#DEDFD5] text-[#123D28] font-bold rounded-xl text-xs transition-colors self-start sm:self-auto">
+                Browse Catalogue &rarr;
+              </Link>
             </div>
 
             {orders.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-[#DEDFD5] p-12 text-center space-y-3">
+              <div className="bg-white rounded-2xl border border-[#DEDFD5] py-8 px-6 text-center space-y-3">
                 <ShoppingBag size={36} className="mx-auto text-slate-300" />
                 <h3 className="font-serif text-lg font-bold text-[#123D28]">You haven’t placed any orders yet</h3>
                 <p className="text-xs text-[#6C7167] max-w-sm mx-auto">
@@ -1704,10 +1816,10 @@ export default function CustomerAccountPage() {
         {/* TAB 4: MY WISHLIST & SAVE FOR LATER        */}
         {/* ========================================== */}
         {activeTab === "wishlist" && (
-          <div className="space-y-6 animate-in fade-in-50 duration-200">
-            <div className="flex items-center justify-between pb-3 border-b border-[#DEDFD5]">
+          <div className="space-y-4 animate-in fade-in-50 duration-200">
+            <div className="flex items-center justify-between bg-white p-4 rounded-2xl border border-[#DEDFD5] shadow-xs">
               <div>
-                <h2 className="font-serif text-xl font-bold text-[#123D28]">My Saved Botanicals</h2>
+                <h2 className="font-serif text-lg font-bold text-[#123D28]">My Saved Botanicals</h2>
                 <p className="text-xs text-[#6C7167]">Products you saved for later or wishlist</p>
               </div>
               <Link href="/products" className="py-2 px-3.5 bg-[#123D28] text-white rounded-xl text-xs font-bold hover:bg-[#1A4D33] transition-colors flex items-center gap-1.5 shadow-2xs">
@@ -1716,9 +1828,9 @@ export default function CustomerAccountPage() {
             </div>
 
             {wishlistLoading ? (
-              <div className="text-center py-12 text-[#6C7167] text-xs">Loading saved items...</div>
+              <div className="text-center py-8 text-[#6C7167] text-xs">Loading saved items...</div>
             ) : wishlistItems.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-[#DEDFD5] p-12 text-center max-w-lg mx-auto space-y-3">
+              <div className="bg-white rounded-2xl border border-[#DEDFD5] py-8 px-6 text-center space-y-3">
                 <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
                   <Heart size={24} />
                 </div>
@@ -1784,24 +1896,24 @@ export default function CustomerAccountPage() {
         {/* TAB 5: SUPPORT HELPDESK & TICKETS          */}
         {/* ========================================== */}
         {activeTab === "tickets" && (
-          <div className="space-y-6 animate-in fade-in-50 duration-200">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-[#DEDFD5] gap-3">
+          <div className="space-y-4 animate-in fade-in-50 duration-200">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-white p-4 rounded-2xl border border-[#DEDFD5] shadow-xs gap-3">
               <div>
-                <h2 className="font-serif text-xl font-bold text-[#123D28]">Support Helpdesk</h2>
+                <h2 className="font-serif text-lg font-bold text-[#123D28]">Support Helpdesk</h2>
                 <p className="text-xs text-[#6C7167]">Track issues, order questions, and communicate directly with TRINAYAA customer care</p>
               </div>
               <button
                 onClick={() => setIsNewTicketModalOpen(true)}
-                className="py-2.5 px-4 bg-[#123D28] text-white rounded-xl text-xs font-bold hover:bg-[#1A4D33] transition-colors flex items-center gap-1.5 self-start sm:self-auto shadow-2xs"
+                className="py-2 px-4 bg-[#123D28] text-white rounded-xl text-xs font-bold hover:bg-[#1A4D33] transition-colors flex items-center gap-1.5 self-start sm:self-auto shadow-2xs"
               >
                 <Plus size={14} /> Raise Support Ticket
               </button>
             </div>
 
             {ticketsLoading ? (
-              <div className="text-center py-12 text-[#6C7167] text-xs">Loading support tickets...</div>
+              <div className="text-center py-8 text-[#6C7167] text-xs">Loading support tickets...</div>
             ) : myTickets.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-[#DEDFD5] p-12 text-center max-w-lg mx-auto space-y-3">
+              <div className="bg-white rounded-2xl border border-[#DEDFD5] py-8 px-6 text-center space-y-3">
                 <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-800 flex items-center justify-center mx-auto">
                   <LifeBuoy size={24} />
                 </div>
@@ -1867,11 +1979,11 @@ export default function CustomerAccountPage() {
         {/* TAB 6: CUSTOMER FEEDBACK & REVIEWS         */}
         {/* ========================================== */}
         {activeTab === "feedback" && (
-          <div className="space-y-8 animate-in fade-in-50 duration-200">
+          <div className="space-y-4 animate-in fade-in-50 duration-200">
             {/* Feedback Submission Form */}
-            <div className="bg-white rounded-3xl border border-[#DEDFD5] p-6 sm:p-8 shadow-xs">
-              <h2 className="font-serif text-xl font-bold text-[#123D28] mb-1">Share Your Experience</h2>
-              <p className="text-xs text-[#6C7167] mb-6">
+            <div className="bg-white rounded-2xl border border-[#DEDFD5] p-5 sm:p-6 shadow-xs">
+              <h2 className="font-serif text-lg font-bold text-[#123D28] mb-1">Share Your Experience</h2>
+              <p className="text-xs text-[#6C7167] mb-4">
                 Your feedback helps us maintain the purest traditional herbal standards and improve your shopping experience.
               </p>
 
@@ -1890,7 +2002,7 @@ export default function CustomerAccountPage() {
                     orderNumber: feedbackOrderId.trim() || undefined,
                   });
                 }}
-                className="space-y-4 max-w-2xl"
+                className="space-y-4"
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
@@ -2020,9 +2132,9 @@ export default function CustomerAccountPage() {
         )}
 
         {activeTab === "security" && (
-          <div className="space-y-6 max-w-2xl">
+          <div className="space-y-4">
             {/* Password Update Card */}
-            <div className="bg-white rounded-3xl border border-[#DEDFD5] p-6 sm:p-8 shadow-xs space-y-4">
+            <div className="bg-white rounded-2xl border border-[#DEDFD5] p-5 sm:p-6 shadow-xs space-y-4">
               <div className="pb-3 border-b border-[#EFECE4]">
                 <h2 className="font-serif text-lg font-bold text-[#123D28]">Change Account Password</h2>
                 <p className="text-xs text-[#6C7167] mt-0.5">
@@ -2502,6 +2614,8 @@ export default function CustomerAccountPage() {
             </div>
           </div>
         )}
+          </div>
+        </div>
 
         {/* Redeem Product Confirmation Modal */}
         {redeemProductModalOpen && selectedRedeemProduct && (

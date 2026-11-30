@@ -215,15 +215,19 @@ export default function ProductEnquiryPage() {
             </a>
           </Link>
 
+          <nav className="hidden md:flex items-center gap-5 text-[13px] font-serif text-[#123D28]" aria-label="Primary navigation">
+            <Link href="/"><a className="hover:text-[#8C6D3F] transition-colors">Home</a></Link>
+            <Link href="/products"><a className="hover:text-[#8C6D3F] transition-colors">Products</a></Link>
+            <Link href="/bulk-enquiry"><a className="hover:text-[#8C6D3F] transition-colors">Bulk Enquiry</a></Link>
+            <Link href="/product-enquiry"><a className="font-bold text-[#123D28] underline underline-offset-4">New Product Enquiry</a></Link>
+            <Link href="/about"><a className="hover:text-[#8C6D3F] transition-colors">About</a></Link>
+            <Link href="/contact"><a className="hover:text-[#8C6D3F] transition-colors">Contact</a></Link>
+          </nav>
+
           <div className="flex items-center gap-3 sm:gap-4">
             <Link href="/products">
-              <a className="text-xs sm:text-sm font-semibold text-[#123D28] hover:text-[#8C6D3F] transition-colors">
+              <a className="text-xs sm:text-sm font-semibold text-[#123D28] hover:text-[#8C6D3F] transition-colors md:hidden">
                 Catalogue
-              </a>
-            </Link>
-            <Link href="/bulk-enquiry">
-              <a className="text-xs sm:text-sm font-semibold text-[#123D28] hover:text-[#8C6D3F] transition-colors hidden sm:inline">
-                Wholesale Quote
               </a>
             </Link>
             {currentUser ? (

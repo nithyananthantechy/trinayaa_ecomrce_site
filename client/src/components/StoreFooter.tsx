@@ -178,6 +178,14 @@ export default function StoreFooter() {
                   Terms of Service
                 </button>
               </li>
+              <li>
+                <button
+                  onClick={() => setLocation("/certificates")}
+                  className="hover:text-[#7A1B28] hover:underline transition-colors text-left"
+                >
+                  Certificates
+                </button>
+              </li>
             </ul>
           </div>
 

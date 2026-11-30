@@ -126,6 +126,8 @@ export default function Contact() {
           <nav className="desktop-nav" aria-label="Primary navigation">
             <button onClick={() => setLocation("/")}>Home</button>
             <button onClick={() => setLocation("/products")}>Products</button>
+            <button onClick={() => setLocation("/bulk-enquiry")}>Bulk Enquiry</button>
+            <button onClick={() => setLocation("/product-enquiry")}>New Product Enquiry</button>
             <button onClick={() => setLocation("/about")}>About</button>
             <button onClick={() => setLocation("/contact")} className="font-bold text-[#123D28] underline underline-offset-4">Contact</button>
           </nav>

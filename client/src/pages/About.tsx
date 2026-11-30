@@ -37,6 +37,7 @@ function TrustRow() {
 export default function About() {
   const [, setLocation] = useLocation();
   const { data: currentUser } = trpc.auth.me.useQuery();
+  const { data: siteContent = {} } = trpc.content.getAll.useQuery();
 
   return (
     <div className="site-shell min-h-screen bg-[#FBF8F0] text-[#123D28]">
@@ -70,6 +71,8 @@ export default function About() {
           <nav className="desktop-nav" aria-label="Primary navigation">
             <button onClick={() => setLocation("/")}>Home</button>
             <button onClick={() => setLocation("/products")}>Products</button>
+            <button onClick={() => setLocation("/bulk-enquiry")}>Bulk Enquiry</button>
+            <button onClick={() => setLocation("/product-enquiry")}>New Product Enquiry</button>
             <button onClick={() => setLocation("/about")} className="font-bold text-[#123D28] underline underline-offset-4">About</button>
             <button onClick={() => setLocation("/contact")}>Contact</button>
           </nav>
@@ -254,6 +257,24 @@ export default function About() {
             <p className="text-xs md:text-sm text-[#4B5046] leading-relaxed">
               Known globally as the Turmeric City of India, Erode is surrounded by ancient agricultural corridors where traditional herb cultivation has flourished for centuries. Our hygienic packaging facility adheres strictly to food-safety and traditional handling protocols.
             </p>
+            <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="bg-white border border-[#E5DECF] rounded-xl px-4 py-3">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#8E734B] block">
+                  GST Number (GSTIN)
+                </span>
+                <span className="font-mono text-xs sm:text-sm font-bold text-[#123D28] mt-0.5 block">
+                  {siteContent.gst_number?.trim() || "33AABCT9988F1Z2"}
+                </span>
+              </div>
+              <div className="bg-white border border-[#E5DECF] rounded-xl px-4 py-3">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#8E734B] block">
+                  MSME / Udyam Registration
+                </span>
+                <span className="font-mono text-xs sm:text-sm font-bold text-[#123D28] mt-0.5 block">
+                  {siteContent.msme_number?.trim() || "Registered · Erode, Tamil Nadu"}
+                </span>
+              </div>
+            </div>
           </div>
           <button
             onClick={() => setLocation("/contact")}

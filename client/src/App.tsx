@@ -18,6 +18,7 @@ import RetailPortal from "./pages/retail/RetailPortal";
 import BulkEnquiryPage from "./pages/BulkEnquiryPage";
 import CustomerAccountPage from "./pages/CustomerAccountPage";
 import ProductEnquiryPage from "./pages/ProductEnquiryPage";
+import CertificatesPage from "./pages/CertificatesPage";
 import CustomerAssistantBot from "./components/CustomerAssistantBot";
 import FooterSamplesPage from "./pages/FooterSamplesPage";
 
@@ -34,6 +35,7 @@ function Router() {
       <Route path="/track-order" component={TrackOrder} />
       <Route path="/bulk-enquiry" component={BulkEnquiryPage} />
       <Route path="/product-enquiry" component={ProductEnquiryPage} />
+      <Route path="/certificates" component={CertificatesPage} />
       <Route path="/account" component={CustomerAccountPage} />
       <Route path="/footer-samples" component={FooterSamplesPage} />
       <Route path="/admin/login" component={AdminLogin} />

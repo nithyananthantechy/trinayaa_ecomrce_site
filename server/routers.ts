@@ -1573,6 +1573,7 @@ addresses: router({
         z.object({
           productId: z.string(),
           variantId: z.string().optional().nullable(),
+          packSize: z.string().optional().nullable(),
           quantity: z.number().min(1, "Quantity must be at least 1"),
           frequency: z.enum(["15_DAYS", "30_DAYS", "45_DAYS", "60_DAYS", "90_DAYS"]).default("30_DAYS"),
           deliveryAddress: z.any(),
@@ -2602,6 +2603,21 @@ addresses: router({
             return db.subscriptionsRepo.processDueCycles(input || {});
           } catch (err: any) {
             throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: err.message });
+          }
+        }),
+
+      updateQuantity: adminProcedure
+        .input(z.object({ id: z.string(), quantity: z.number().int().min(1).max(100) }))
+        .mutation(async ({ input, ctx }) => {
+          try {
+            return db.subscriptionsRepo.updateSettings(
+              input.id,
+              { quantity: input.quantity },
+              "ADMIN",
+              String(ctx.user.id)
+            );
+          } catch (err: any) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
           }
         }),
     }),
@@ -4357,6 +4373,60 @@ addresses: router({
         );
 
         return result;
+      }),
+  }),
+
+  // ==========================================
+  // STORE QUALITY & COMPLIANCE CERTIFICATES ROUTER
+  // ==========================================
+  certificates: router({
+    listPublic: publicProcedure.query(async () => {
+      return db.certificatesRepo.listPublic();
+    }),
+
+    listAdmin: adminProcedure.query(async () => {
+      return db.certificatesRepo.listAll();
+    }),
+
+    create: adminProcedure
+      .input(
+        z.object({
+          title: z.string().trim().min(2, "Certificate title is required").max(160),
+          issuer: z.string().trim().max(160).optional(),
+          certificateNumber: z.string().trim().max(100).optional(),
+          imageUrl: z.string().trim().min(1, "Certificate image is required"),
+          explanation: z.string().trim().min(5, "Certificate explanation is required").max(3000),
+          displayOrder: z.number().int().min(0).max(9999).optional().default(0),
+          isActive: z.boolean().optional().default(true),
+        })
+      )
+      .mutation(async ({ input, ctx }) => {
+        return db.certificatesRepo.create(input, ctx.user.name || "Admin");
+      }),
+
+    update: adminProcedure
+      .input(
+        z.object({
+          id: z.string(),
+          title: z.string().trim().min(2, "Certificate title is required").max(160).optional(),
+          issuer: z.string().trim().max(160).optional(),
+          certificateNumber: z.string().trim().max(100).optional(),
+          imageUrl: z.string().trim().min(1).optional(),
+          explanation: z.string().trim().min(5).max(3000).optional(),
+          displayOrder: z.number().int().min(0).max(9999).optional(),
+          isActive: z.boolean().optional(),
+        })
+      )
+      .mutation(async ({ input, ctx }) => {
+        const { id, ...rest } = input;
+        return db.certificatesRepo.update(id, rest, ctx.user.name || "Admin");
+      }),
+
+    delete: adminProcedure
+      .input(z.object({ id: z.string() }))
+      .mutation(async ({ input, ctx }) => {
+        db.certificatesRepo.delete(input.id, ctx.user.name || "Admin");
+        return { success: true };
       }),
   }),
 });

@@ -8,7 +8,8 @@ import { notificationsService, type OrderNotificationEvent } from "./notificatio
 import { generateWhatsAppLink, isValidSocialUrl } from "./sanitize.ts";
 
 // Path to SQLite database
-const DB_PATH = process.env.DATABASE_URL?.replace(/^sqlite:/, "") || process.env.DATABASE_PATH || path.resolve(process.cwd(), "data", "trinayaa.db");
+const rawDbUrl = (process.env.DATABASE_URL || "").replace(/^(sqlite:|file:)/, "");
+const DB_PATH = rawDbUrl || process.env.DATABASE_PATH || path.resolve(process.cwd(), "data", "trinayaa.db");
 
 // Ensure data folder exists
 const dbDir = path.dirname(DB_PATH);
@@ -708,6 +709,164 @@ function initTables(db: any) {
 
     CREATE INDEX IF NOT EXISTS idx_retail_expenses_branch ON retail_branch_expenses(branch_id, expense_date);
     CREATE INDEX IF NOT EXISTS idx_retail_shipments_branch ON retail_branch_shipments(branch_id, status);
+
+    -- Store Quality & Compliance Certificates
+    CREATE TABLE IF NOT EXISTS certificates (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      issuer TEXT,
+      certificate_number TEXT,
+      image_url TEXT NOT NULL,
+      explanation TEXT NOT NULL,
+      display_order INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_certificates_active_order ON certificates(is_active, display_order);
+
+    CREATE TABLE IF NOT EXISTS auth_otps (
+      id TEXT PRIMARY KEY,
+      phone TEXT NOT NULL,
+      otp_hash TEXT NOT NULL,
+      purpose TEXT NOT NULL DEFAULT 'LOGIN',
+      expires_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      verified_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS support_tickets (
+      id TEXT PRIMARY KEY,
+      ticket_number TEXT UNIQUE NOT NULL,
+      customer_id TEXT NOT NULL,
+      customer_name TEXT NOT NULL,
+      customer_email TEXT NOT NULL,
+      customer_phone TEXT,
+      order_id TEXT,
+      order_number TEXT,
+      category TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      description TEXT NOT NULL,
+      priority TEXT NOT NULL DEFAULT 'Normal',
+      status TEXT NOT NULL DEFAULT 'Open',
+      assigned_admin_id TEXT,
+      assigned_admin_name TEXT,
+      resolved_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS support_ticket_messages (
+      id TEXT PRIMARY KEY,
+      ticket_id TEXT NOT NULL,
+      sender_type TEXT NOT NULL,
+      sender_id TEXT NOT NULL,
+      sender_name TEXT NOT NULL,
+      message TEXT NOT NULL,
+      attachment_reference TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS support_ticket_audit_logs (
+      id TEXT PRIMARY KEY,
+      ticket_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      performed_by TEXT NOT NULL,
+      details TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS customer_feedback (
+      id TEXT PRIMARY KEY,
+      customer_id TEXT,
+      customer_name TEXT NOT NULL,
+      customer_email TEXT NOT NULL,
+      customer_phone TEXT,
+      category TEXT NOT NULL,
+      rating INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      order_id TEXT,
+      order_number TEXT,
+      product_id TEXT,
+      status TEXT NOT NULL DEFAULT 'NEW',
+      admin_response TEXT,
+      admin_responded_at TEXT,
+      internal_notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS product_reviews (
+      id TEXT PRIMARY KEY,
+      product_id TEXT NOT NULL,
+      customer_id TEXT NOT NULL,
+      customer_name TEXT NOT NULL,
+      rating INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      review TEXT NOT NULL,
+      is_verified_purchase INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      admin_notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS wishlist_items (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE(user_id, product_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS low_stock_alerts (
+      id TEXT PRIMARY KEY,
+      productId TEXT UNIQUE NOT NULL,
+      sku TEXT NOT NULL,
+      thresholdAtAlert INTEGER NOT NULL,
+      stockAtAlert INTEGER NOT NULL,
+      alertState TEXT NOT NULL DEFAULT 'ALERTED',
+      lastAlertSentAt TEXT,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS customer_audit_logs (
+      id TEXT PRIMARY KEY,
+      customer_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      performed_by TEXT NOT NULL,
+      details TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS customer_reward_transactions (
+      id TEXT PRIMARY KEY,
+      customerId TEXT NOT NULL,
+      transactionType TEXT NOT NULL,
+      points INTEGER NOT NULL,
+      referenceType TEXT,
+      referenceId TEXT,
+      description TEXT,
+      createdAt TEXT NOT NULL,
+      createdBy TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS customer_reward_redemptions (
+      id TEXT PRIMARY KEY,
+      customerId TEXT NOT NULL,
+      rewardProductId TEXT NOT NULL,
+      pointsSpent INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'REQUESTED',
+      notes TEXT,
+      adminNotes TEXT,
+      orderId TEXT,
+      fulfilledAt TEXT,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
   `);
 
   // Safe schema migrations for existing database tables
@@ -750,6 +909,8 @@ function initTables(db: any) {
   safeAlter("ALTER TABLE orders ADD COLUMN subscriptionCycleId TEXT;");
   safeAlter("ALTER TABLE orders ADD COLUMN isSubscriptionOrder INTEGER NOT NULL DEFAULT 0;");
   safeAlter("ALTER TABLE products ADD COLUMN isSubscriptionEligible INTEGER NOT NULL DEFAULT 1;");
+  safeAlter("ALTER TABLE products ADD COLUMN isCodAvailable INTEGER NOT NULL DEFAULT 1;");
+  safeAlter("ALTER TABLE products ADD COLUMN isRewardEligible INTEGER NOT NULL DEFAULT 1;");
   safeAlter("ALTER TABLE retail_branch_allowances ADD COLUMN allocated_by TEXT DEFAULT 'Admin';");
   safeAlter("ALTER TABLE retail_branch_allowances ADD COLUMN updated_at TEXT;");
 
@@ -7860,6 +8021,7 @@ export const subscriptionsRepo = {
     customerPhone?: string;
     productId: string;
     variantId?: string | null;
+    packSize?: string | null;
     quantity: number;
     frequency: string;
     deliveryAddress: any;
@@ -7906,6 +8068,29 @@ export const subscriptionsRepo = {
         variantLabel = dbVariant.packSize || dbVariant.label || variantLabel;
         unitPrice = Number(dbVariant.price);
         sku = dbVariant.sku || sku;
+      }
+    } else if (input.packSize) {
+      const normalizedPack = input.packSize.trim().toLowerCase().replace(/\s+/g, "");
+      const matchedVariant = product.variants?.find(
+        (v: any) => String(v.packSize || v.label || "").trim().toLowerCase().replace(/\s+/g, "") === normalizedPack
+      );
+      const matchedSize = product.sizes?.find(
+        (s: any) => String(s.label || "").trim().toLowerCase().replace(/\s+/g, "") === normalizedPack
+      );
+      if (matchedVariant) {
+        variantLabel = matchedVariant.packSize || matchedVariant.label || input.packSize;
+        unitPrice = Number(matchedVariant.price);
+        sku = matchedVariant.sku || sku;
+      } else if (matchedSize) {
+        variantLabel = matchedSize.label || input.packSize;
+        unitPrice = Number(matchedSize.price);
+      } else {
+        variantLabel = input.packSize;
+        const multMap: Record<string, number> = { "100g": 1, "250g": 2.3, "500g": 4.4, "1kg": 8.2 };
+        const mult = multMap[normalizedPack];
+        if (mult) {
+          unitPrice = Math.round(Number(product.price) * mult);
+        }
       }
     } else if (product.sizes && product.sizes.length > 0) {
       variantLabel = product.sizes[0].label || variantLabel;
@@ -8339,12 +8524,30 @@ export const subscriptionsRepo = {
       sub.id
     );
 
+    // Keep any upcoming PENDING cycle amounts synchronized when quantity/pricing changes
+    if (updates.quantity !== undefined && qty !== sub.quantity) {
+      db.prepare(`
+        UPDATE subscription_cycles
+        SET amount = ?, updated_at = ?
+        WHERE subscription_id = ? AND status = 'PENDING'
+      `).run(totalPerCycle, now, sub.id);
+    }
+
+    const changeNotes: string[] = [];
+    if (updates.quantity !== undefined && qty !== sub.quantity) {
+      changeNotes.push(`Quantity changed from ${sub.quantity} to ${qty} (Cycle total ₹${totalPerCycle})`);
+    }
+    if (updates.frequency && updates.frequency !== sub.frequency) {
+      changeNotes.push(`Frequency changed from ${sub.frequency} to ${frequency}`);
+    }
+    const noteText = changeNotes.length > 0 ? changeNotes.join("; ") : "Subscription settings updated";
+
     const histId = "shist_" + Date.now() + "_" + Math.floor(Math.random() * 100000);
     db.prepare(`
       INSERT INTO subscription_history (
         id, subscription_id, from_status, to_status, action, actor, actor_id, note, created_at
-      ) VALUES (?, ?, ?, ?, 'SETTINGS_UPDATED', ?, ?, 'Subscription settings updated', ?)
-    `).run(histId, sub.id, sub.status, sub.status, actor, actorId || null, now);
+      ) VALUES (?, ?, ?, ?, 'SETTINGS_UPDATED', ?, ?, ?, ?)
+    `).run(histId, sub.id, sub.status, sub.status, actor, actorId || null, noteText, now);
 
     return this.getById(sub.id);
   },
@@ -8817,5 +9020,178 @@ export const subscriptionsRepo = {
       subscription: this.getById(sub.id),
       order: createdOrder,
     };
+  },
+};
+
+// ==========================================
+// 26. STORE CERTIFICATES REPOSITORY
+// ==========================================
+export interface CertificateRecord {
+  id: string;
+  title: string;
+  issuer: string;
+  certificateNumber: string;
+  imageUrl: string;
+  explanation: string;
+  displayOrder: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function mapCertificateRow(row: any): CertificateRecord {
+  return {
+    id: row.id,
+    title: row.title,
+    issuer: row.issuer || "",
+    certificateNumber: row.certificate_number || "",
+    imageUrl: row.image_url,
+    explanation: row.explanation,
+    displayOrder: Number(row.display_order || 0),
+    isActive: Boolean(row.is_active),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function ensureStarterCertificates() {
+  const db = getDatabase();
+  const initialized = db.prepare("SELECT value FROM site_content WHERE key = 'certificates_seeded'").get() as { value: string } | undefined;
+  const countRow = db.prepare("SELECT COUNT(*) as count FROM certificates").get() as { count: number };
+  if (initialized || (countRow && countRow.count > 0)) return;
+
+  const now = new Date().toISOString();
+  const insert = db.prepare(`
+    INSERT INTO certificates (id, title, issuer, certificate_number, image_url, explanation, display_order, is_active, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+  `);
+  insert.run(
+    "cert_purity_01",
+    "100% Single-Ingredient Purity Standard",
+    "TRINAYAA ENTERPRISES · Erode, Tamil Nadu",
+    "TRN-STD-01",
+    "/images/certificates/cert_purity_assurance.png",
+    "Every batch of seeds, raw herbal powders, and whole botanicals is cleaned of chaff, dried carefully via solar and shade methods, and packed with zero synthetic colors, preservatives, or maltodextrin fillers.",
+    1,
+    now,
+    now
+  );
+  insert.run(
+    "cert_hygienic_02",
+    "Food-Grade Hygienic Processing & Packaging Protocol",
+    "TRINAYAA Quality Operations",
+    "TRN-PKG-02",
+    "/images/certificates/cert_hygienic_packaging.png",
+    "Our herbs and powders are milled slowly at low temperatures to preserve volatile essential oils and sealed inside multi-layer, airtight, food-grade resealable pouches for moisture and UV protection.",
+    2,
+    now,
+    now
+  );
+  db.prepare("INSERT OR REPLACE INTO site_content (key, value, updatedAt) VALUES ('certificates_seeded', '1', ?)").run(now);
+}
+
+export const certificatesRepo = {
+  listPublic(): CertificateRecord[] {
+    ensureStarterCertificates();
+    const db = getDatabase();
+    const rows = db
+      .prepare("SELECT * FROM certificates WHERE is_active = 1 ORDER BY display_order ASC, created_at DESC")
+      .all();
+    return rows.map(mapCertificateRow);
+  },
+
+  listAll(): CertificateRecord[] {
+    ensureStarterCertificates();
+    const db = getDatabase();
+    const rows = db
+      .prepare("SELECT * FROM certificates ORDER BY display_order ASC, created_at DESC")
+      .all();
+    return rows.map(mapCertificateRow);
+  },
+
+  getById(id: string): CertificateRecord | null {
+    const db = getDatabase();
+    const row = db.prepare("SELECT * FROM certificates WHERE id = ?").get(id);
+    return row ? mapCertificateRow(row) : null;
+  },
+
+  create(
+    data: {
+      title: string;
+      issuer?: string;
+      certificateNumber?: string;
+      imageUrl: string;
+      explanation: string;
+      displayOrder?: number;
+      isActive?: boolean;
+    },
+    actor = "Admin"
+  ): CertificateRecord {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const id = `cert_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    db.prepare(`
+      INSERT INTO certificates (id, title, issuer, certificate_number, image_url, explanation, display_order, is_active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.title.trim(),
+      (data.issuer || "").trim(),
+      (data.certificateNumber || "").trim(),
+      data.imageUrl.trim(),
+      data.explanation.trim(),
+      Number(data.displayOrder ?? 0),
+      data.isActive === false ? 0 : 1,
+      now,
+      now
+    );
+    db.prepare("INSERT OR REPLACE INTO site_content (key, value, updatedAt) VALUES ('certificates_seeded', '1', ?)").run(now);
+    auditLogsRepo.log(actor, "CERTIFICATE_CREATED", `Added certificate "${data.title.trim()}"`);
+    return this.getById(id)!;
+  },
+
+  update(
+    id: string,
+    data: {
+      title?: string;
+      issuer?: string;
+      certificateNumber?: string;
+      imageUrl?: string;
+      explanation?: string;
+      displayOrder?: number;
+      isActive?: boolean;
+    },
+    actor = "Admin"
+  ): CertificateRecord {
+    const existing = this.getById(id);
+    if (!existing) throw new Error("Certificate not found.");
+
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const nextTitle = data.title !== undefined ? data.title.trim() : existing.title;
+    const nextIssuer = data.issuer !== undefined ? data.issuer.trim() : existing.issuer;
+    const nextNumber = data.certificateNumber !== undefined ? data.certificateNumber.trim() : existing.certificateNumber;
+    const nextImage = data.imageUrl !== undefined ? data.imageUrl.trim() : existing.imageUrl;
+    const nextExplanation = data.explanation !== undefined ? data.explanation.trim() : existing.explanation;
+    const nextOrder = data.displayOrder !== undefined ? Number(data.displayOrder) : existing.displayOrder;
+    const nextActive = data.isActive !== undefined ? (data.isActive ? 1 : 0) : (existing.isActive ? 1 : 0);
+
+    db.prepare(`
+      UPDATE certificates
+      SET title = ?, issuer = ?, certificate_number = ?, image_url = ?, explanation = ?, display_order = ?, is_active = ?, updated_at = ?
+      WHERE id = ?
+    `).run(nextTitle, nextIssuer, nextNumber, nextImage, nextExplanation, nextOrder, nextActive, now, id);
+
+    auditLogsRepo.log(actor, "CERTIFICATE_UPDATED", `Updated certificate "${nextTitle}"`);
+    return this.getById(id)!;
+  },
+
+  delete(id: string, actor = "Admin"): boolean {
+    const existing = this.getById(id);
+    if (!existing) throw new Error("Certificate not found.");
+    const db = getDatabase();
+    db.prepare("DELETE FROM certificates WHERE id = ?").run(id);
+    auditLogsRepo.log(actor, "CERTIFICATE_DELETED", `Removed certificate "${existing.title}"`);
+    return true;
   },
 };

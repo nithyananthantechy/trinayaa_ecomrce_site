@@ -28,12 +28,16 @@ import {
   AlertCircle,
   Building2,
   Check,
-  Loader2
+  Loader2,
+  Repeat
 } from "lucide-react";
 
+import AuthModal from "@/components/AuthModal";
 import BrandMark from "@/components/BrandMark";
 import BulkEnquiryDialog from "@/components/BulkEnquiryDialog";
 import StoreFooter from "@/components/StoreFooter";
+import SubscribeModal from "@/components/SubscribeModal";
+import { setCartItemSubscriptionPref, SUBSCRIPTION_FREQUENCY_OPTIONS } from "@/lib/cartSubscriptions";
 
 
 function TrustRow() {
@@ -81,7 +85,7 @@ export default function ProductDetail() {
   const slug = params?.slug || "";
 
   // Auth & Guest Token
-  const { data: currentUser } = trpc.auth.me.useQuery();
+  const { data: currentUser, refetch: refetchUser } = trpc.auth.me.useQuery();
   const guestToken = typeof window !== "undefined" ? localStorage.getItem("trinayaa_guest_token") || undefined : undefined;
 
   // Cart query & mutation
@@ -121,6 +125,10 @@ export default function ProductDetail() {
 
   // Product state
   const [selectedPack, setSelectedPack] = useState<string>("100 g");
+  const [purchaseMode, setPurchaseMode] = useState<"ONE_TIME" | "SUBSCRIPTION">("ONE_TIME");
+  const [subFrequency, setSubFrequency] = useState<"15_DAYS" | "30_DAYS" | "45_DAYS" | "60_DAYS" | "90_DAYS">("30_DAYS");
+  const [subscribeModalOpen, setSubscribeModalOpen] = useState<boolean>(false);
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
   const [quantity, setQuantity] = useState<number>(1);
   const [activeTab, setActiveTab] = useState<"about" | "ayurveda" | "usage" | "quality">("about");
   const [isWishlisted, setIsWishlisted] = useState<boolean>(false);
@@ -189,6 +197,9 @@ export default function ProductDetail() {
 
   const handleAddToCart = () => {
     if (!product) return;
+    if (purchaseMode === "SUBSCRIPTION") {
+      setCartItemSubscriptionPref(product.id, selectedPack, { enabled: true, frequency: subFrequency });
+    }
     addToCartMutation.mutate(
       {
         productId: product.id,
@@ -302,6 +313,12 @@ export default function ProductDetail() {
               onClick={() => setLocation("/products")}
             >
               Products
+            </button>
+            <button type="button" onClick={() => setLocation("/bulk-enquiry")}>
+              Bulk Enquiry
+            </button>
+            <button type="button" onClick={() => setLocation("/product-enquiry")}>
+              New Product Enquiry
             </button>
             <button type="button" onClick={() => setLocation("/about")}>
               About
@@ -531,6 +548,97 @@ export default function ProductDetail() {
               </div>
             </div>
 
+            {/* Purchase Mode & Subscription Selector (Below Select Pack Size) */}
+            {(product.isSubscriptionEligible === undefined ||
+              product.isSubscriptionEligible === null ||
+              (product.isSubscriptionEligible !== 0 && product.isSubscriptionEligible !== false)) && (
+              <div className="p-3.5 bg-[#FAF6EE] border border-[#E5DECF] rounded-2xl space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#123D28] uppercase tracking-wider flex items-center gap-1.5">
+                    <Repeat size={14} className="text-[#AE6A2B]" />
+                    Purchase Mode:
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#AE6A2B]">
+                    {purchaseMode === "SUBSCRIPTION" ? "Auto-Refill Enabled" : "Standard Order"}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPurchaseMode("ONE_TIME")}
+                    className={`p-2.5 rounded-xl border text-left transition-all flex items-start gap-2.5 ${
+                      purchaseMode === "ONE_TIME"
+                        ? "bg-white border-[#123D28] shadow-xs ring-1 ring-[#123D28]"
+                        : "bg-white/70 border-[#E5DECF] hover:border-[#123D28]/60"
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                        purchaseMode === "ONE_TIME"
+                          ? "bg-[#123D28] border-[#123D28] text-white"
+                          : "border-gray-300 bg-white"
+                      }`}
+                    >
+                      {purchaseMode === "ONE_TIME" && <Check size={10} />}
+                    </span>
+                    <div>
+                      <div className="text-xs font-bold text-[#123D28]">One-Time Order</div>
+                      <div className="text-[11px] text-slate-500">{formatINR(currentPrice)} · Single pack purchase</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPurchaseMode("SUBSCRIPTION")}
+                    className={`p-2.5 rounded-xl border text-left transition-all flex items-start gap-2.5 ${
+                      purchaseMode === "SUBSCRIPTION"
+                        ? "bg-[#EAF2ED] border-[#123D28] shadow-xs ring-1 ring-[#123D28]"
+                        : "bg-white/70 border-[#E5DECF] hover:border-[#123D28]/60"
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                        purchaseMode === "SUBSCRIPTION"
+                          ? "bg-[#123D28] border-[#123D28] text-white"
+                          : "border-gray-300 bg-white"
+                      }`}
+                    >
+                      {purchaseMode === "SUBSCRIPTION" && <Check size={10} />}
+                    </span>
+                    <div>
+                      <div className="text-xs font-bold text-[#123D28]">Subscribe &amp; Repeat</div>
+                      <div className="text-[11px] text-[#4F554B]">Automated delivery · Pause or skip anytime</div>
+                    </div>
+                  </button>
+                </div>
+
+                {purchaseMode === "SUBSCRIPTION" && (
+                  <div className="pt-1 space-y-1.5">
+                    <label className="block text-[11px] font-bold text-[#123D28] uppercase tracking-wider">
+                      Delivery Frequency:
+                    </label>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {SUBSCRIPTION_FREQUENCY_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setSubFrequency(opt.value)}
+                          className={`py-1.5 px-2.5 rounded-lg border text-[11px] font-semibold transition-all ${
+                            subFrequency === opt.value
+                              ? "bg-[#123D28] text-white border-[#123D28]"
+                              : "bg-white text-[#123D28] border-[#E5DECF] hover:border-[#123D28]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Quantity Selector */}
             <div className="flex items-center gap-4">
               <span className="text-xs font-bold text-[#123D28] uppercase tracking-wider">
@@ -589,15 +697,27 @@ export default function ProductDetail() {
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={handleBuyNow}
-                disabled={addToCartMutation.isPending}
-                className="w-full py-3.5 px-6 rounded-xl font-bold text-sm bg-[#123D28] hover:bg-[#1A4D33] text-white transition-all flex items-center justify-center gap-2 shadow-md hover:shadow-lg"
-              >
-                Buy Now
-                <ArrowRight size={18} />
-              </button>
+              {purchaseMode === "SUBSCRIPTION" ? (
+                <button
+                  type="button"
+                  onClick={() => setSubscribeModalOpen(true)}
+                  className="w-full py-3.5 px-6 rounded-xl font-bold text-sm bg-[#123D28] hover:bg-[#1A4D33] text-white transition-all flex items-center justify-center gap-2 shadow-md hover:shadow-lg"
+                >
+                  <Repeat size={18} />
+                  Subscribe Now
+                  <ArrowRight size={18} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleBuyNow}
+                  disabled={addToCartMutation.isPending}
+                  className="w-full py-3.5 px-6 rounded-xl font-bold text-sm bg-[#123D28] hover:bg-[#1A4D33] text-white transition-all flex items-center justify-center gap-2 shadow-md hover:shadow-lg"
+                >
+                  Buy Now
+                  <ArrowRight size={18} />
+                </button>
+              )}
             </div>
 
             {/* Wholesale / Bulk Enquiry Button */}
@@ -822,6 +942,39 @@ export default function ProductDetail() {
           sku: product.sku,
           name: product.nameEn,
           productId: product.id,
+        }}
+      />
+
+      {/* Subscription Checkout Modal */}
+      <SubscribeModal
+        subscribingItem={{
+          product: {
+            id: product.id,
+            name: product.nameEn || product.name,
+            image: resolveProductImage(product.sku, product.category, product.productType, product.image || product.primaryImage),
+          },
+          size: selectedPack,
+          unitPrice: currentPrice,
+          quantity,
+          frequency: subFrequency,
+        }}
+        open={subscribeModalOpen}
+        onClose={() => setSubscribeModalOpen(false)}
+        currentUser={currentUser}
+        onRequireAuth={() => setAuthModalOpen(true)}
+      />
+
+      {/* Auth Modal for signing in before subscribing */}
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        guestToken={guestToken}
+        onSuccess={() => {
+          refetchUser();
+          cartQuery.refetch();
+          if (purchaseMode === "SUBSCRIPTION") {
+            setSubscribeModalOpen(true);
+          }
         }}
       />
     </div>

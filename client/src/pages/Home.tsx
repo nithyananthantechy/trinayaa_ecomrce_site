@@ -1,4 +1,12 @@
 import AuthModal from "@/components/AuthModal";
+import SubscribeModal, { type SubscriptionDraftItem } from "@/components/SubscribeModal";
+import {
+  type CartSubscriptionMap,
+  loadCartSubscriptionMap,
+  makeCartSubKey,
+  saveCartSubscriptionMap,
+  SUBSCRIPTION_FREQUENCY_OPTIONS,
+} from "@/lib/cartSubscriptions";
 import { resolveProductImage, getCategoryPlaceholder } from "../lib/productImage";
 import {
   ArrowRight,
@@ -72,10 +80,10 @@ function getGuestToken(): string {
 }
 
 const IMG = {
-  hero: "/images/hero/trinayaa_home_hero_banner_2x.webp?v=4",
-  moringa: "/images/products/packaged/pouch_001.png",
-  blackSeed: "/images/products/packaged/pouch_002.png",
-  hibiscus: "/images/products/packaged/pouch_003.png",
+  hero: "/images/hero/trinayaa_home_hero_banner_2x.webp?v=6",
+  moringa: "/images/products/packaged/pouch_001.png?v=2",
+  blackSeed: "/images/products/packaged/pouch_002.png?v=2",
+  hibiscus: "/images/products/packaged/pouch_003.png?v=2",
   amlaFenugreek: "/images/products/packaged/pouch_004.png",
 };
 
@@ -174,6 +182,7 @@ function formatINR(value: number) {
 
 import BrandMark from "@/components/BrandMark";
 import StoreFooter from "@/components/StoreFooter";
+import CompanyHistorySlideshow from "@/components/CompanyHistorySlideshow";
 
 
 function SiteHeader({
@@ -281,6 +290,7 @@ function SiteHeader({
             <button onClick={() => setLocation("/")} className="active font-bold">Home</button>
             <button onClick={() => setLocation("/products")}>Products</button>
             <button onClick={() => setLocation("/bulk-enquiry")}>Bulk Enquiry</button>
+            <button onClick={() => setLocation("/product-enquiry")}>New Product Enquiry</button>
             <button onClick={() => setLocation("/about")}>About</button>
             <button onClick={() => setLocation("/contact")}>Contact</button>
           </nav>
@@ -555,6 +565,7 @@ function CartDrawer({
   onUpdate,
   onRemove,
   onCheckout,
+  onSubscribeItems,
   onSaveForLater,
 }: {
   cart: CartItem[];
@@ -563,8 +574,96 @@ function CartDrawer({
   onUpdate: (id: string, size: string, delta: number) => void;
   onRemove: (id: string, size: string) => void;
   onCheckout: () => void;
+  onSubscribeItems?: (items: SubscriptionDraftItem[]) => void;
   onSaveForLater?: (id: string, size: string) => void;
 }) {
+  const [subMap, setSubMap] = useState<CartSubscriptionMap>(() => loadCartSubscriptionMap());
+  const [batchFrequency, setBatchFrequency] = useState<"15_DAYS" | "30_DAYS" | "45_DAYS" | "60_DAYS" | "90_DAYS">("30_DAYS");
+
+  useEffect(() => {
+    if (open) {
+      setSubMap(loadCartSubscriptionMap());
+    }
+  }, [open, cart.length]);
+
+  const updateSubMap = (updater: (prev: CartSubscriptionMap) => CartSubscriptionMap) => {
+    setSubMap((prev) => {
+      const next = updater(prev);
+      saveCartSubscriptionMap(next);
+      return next;
+    });
+  };
+
+  const toggleItemSub = (id: string, size: string) => {
+    const key = makeCartSubKey(id, size);
+    updateSubMap((prev) => {
+      const current = prev[key];
+      const nextEnabled = !(current?.enabled);
+      return {
+        ...prev,
+        [key]: {
+          enabled: nextEnabled,
+          frequency: current?.frequency || batchFrequency,
+        },
+      };
+    });
+  };
+
+  const setItemFreq = (
+    id: string,
+    size: string,
+    frequency: "15_DAYS" | "30_DAYS" | "45_DAYS" | "60_DAYS" | "90_DAYS"
+  ) => {
+    const key = makeCartSubKey(id, size);
+    updateSubMap((prev) => ({
+      ...prev,
+      [key]: {
+        enabled: true,
+        frequency,
+      },
+    }));
+  };
+
+  const allSubSelected =
+    cart.length > 0 && cart.every((item) => Boolean(subMap[makeCartSubKey(item.id, item.size)]?.enabled));
+
+  const toggleAllSubs = () => {
+    const targetEnabled = !allSubSelected;
+    updateSubMap((prev) => {
+      const next = { ...prev };
+      for (const item of cart) {
+        const key = makeCartSubKey(item.id, item.size);
+        next[key] = {
+          enabled: targetEnabled,
+          frequency: prev[key]?.frequency || batchFrequency,
+        };
+      }
+      return next;
+    });
+  };
+
+  const subscribedDraftItems: SubscriptionDraftItem[] = cart
+    .filter((item) => Boolean(subMap[makeCartSubKey(item.id, item.size)]?.enabled))
+    .map((item) => {
+      const pref = subMap[makeCartSubKey(item.id, item.size)];
+      return {
+        product: {
+          id: item.id,
+          name: item.name,
+          image: item.image,
+        },
+        size: item.size,
+        unitPrice: item.unitPrice,
+        quantity: item.quantity,
+        frequency: pref?.frequency || batchFrequency,
+      };
+    });
+
+  const subscribedSubtotal = subscribedDraftItems.reduce(
+    (sum, it) => sum + it.unitPrice * it.quantity,
+    0
+  );
+
   const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
   return (
     <div className={`drawer-shell ${open ? "is-open" : ""}`} aria-hidden={!open}>
@@ -587,43 +686,145 @@ function CartDrawer({
         ) : (
           <>
             <div className="cart-items">
-              {cart.map((item) => (
-                <div className="cart-item" key={`${item.id}-${item.size}`}>
-                  <img
-                    src={item.image}
-                    alt=""
-                    onError={(e: any) => { e.target.src = "/images/products/packaged/pouch_001.png"; }}
-                  />
-                  <div className="cart-item-info">
-                    <div className="cart-item-top">
-                      <div>
-                        <strong>{item.name}</strong>
-                        <small>{item.size}</small>
+              {cart.map((item) => {
+                const subKey = makeCartSubKey(item.id, item.size);
+                const itemPref = subMap[subKey];
+                const isSubChecked = Boolean(itemPref?.enabled);
+                return (
+                  <div className="cart-item" key={`${item.id}-${item.size}`}>
+                    <img
+                      src={item.image}
+                      alt=""
+                      onError={(e: any) => { e.target.src = "/images/products/packaged/pouch_001.png"; }}
+                    />
+                    <div className="cart-item-info">
+                      <div className="cart-item-top">
+                        <div>
+                          <strong>{item.name}</strong>
+                          <small>{item.size}</small>
+                        </div>
+                        <button onClick={() => onRemove(item.id, item.size)} aria-label={`Remove ${item.name}`}><X size={15} /></button>
                       </div>
-                      <button onClick={() => onRemove(item.id, item.size)} aria-label={`Remove ${item.name}`}><X size={15} /></button>
-                    </div>
-                    <div className="cart-item-bottom">
-                      <div className="qty-stepper">
-                        <button onClick={() => onUpdate(item.id, item.size, -1)}><Minus size={13} /></button>
-                        <span>{item.quantity}</span>
-                        <button onClick={() => onUpdate(item.id, item.size, 1)}><Plus size={13} /></button>
+                      <div className="cart-item-bottom">
+                        <div className="qty-stepper">
+                          <button onClick={() => onUpdate(item.id, item.size, -1)}><Minus size={13} /></button>
+                          <span>{item.quantity}</span>
+                          <button onClick={() => onUpdate(item.id, item.size, 1)}><Plus size={13} /></button>
+                        </div>
+                        <strong>{formatINR(item.unitPrice * item.quantity)}</strong>
                       </div>
-                      <strong>{formatINR(item.unitPrice * item.quantity)}</strong>
+
+                      {/* Subscription tick box for this cart item */}
+                      <div className="mt-2 pt-2 border-t border-[#E5DECF]/80 flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] font-semibold text-[#123D28] select-none">
+                          <input
+                            type="checkbox"
+                            checked={isSubChecked}
+                            onChange={() => toggleItemSub(item.id, item.size)}
+                            className="w-3.5 h-3.5 accent-[#123D28] rounded cursor-pointer"
+                          />
+                          <Repeat size={12} className="text-[#AE6A2B]" />
+                          <span>Subscribe</span>
+                        </label>
+                        {isSubChecked && (
+                          <select
+                            aria-label={`Subscription frequency for ${item.name}`}
+                            value={itemPref?.frequency || batchFrequency}
+                            onChange={(e) => setItemFreq(item.id, item.size, e.target.value as any)}
+                            className="text-[11px] font-semibold text-[#123D28] bg-[#FAF6EE] border border-[#DEDFD5] rounded-md px-2 py-0.5 cursor-pointer"
+                          >
+                            {SUBSCRIPTION_FREQUENCY_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.shortLabel}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+
+                      {onSaveForLater && (
+                        <button
+                          type="button"
+                          onClick={() => onSaveForLater(item.id, item.size)}
+                          className="text-[11px] text-[#AE6A2B] hover:text-[#123D28] font-semibold flex items-center gap-1 mt-1.5 transition-colors"
+                        >
+                          <Heart size={11} /> Save for later
+                        </button>
+                      )}
                     </div>
-                    {onSaveForLater && (
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="cart-summary">
+              {/* Subscription section inside Cart */}
+              <div className="mb-3 p-3 rounded-xl border border-[#123D28]/20 bg-[#FAF6EE] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-[#123D28] select-none">
+                    <input
+                      type="checkbox"
+                      checked={allSubSelected}
+                      onChange={toggleAllSubs}
+                      className="w-4 h-4 accent-[#123D28] rounded cursor-pointer"
+                    />
+                    <Repeat size={14} className="text-[#AE6A2B]" />
+                    <span>Subscribe to Auto-Delivery</span>
+                  </label>
+                  <select
+                    aria-label="Default subscription interval"
+                    value={batchFrequency}
+                    onChange={(e) => {
+                      const nextFreq = e.target.value as any;
+                      setBatchFrequency(nextFreq);
+                      updateSubMap((prev) => {
+                        const next = { ...prev };
+                        for (const item of cart) {
+                          const key = makeCartSubKey(item.id, item.size);
+                          if (next[key]?.enabled) {
+                            next[key] = { enabled: true, frequency: nextFreq };
+                          }
+                        }
+                        return next;
+                      });
+                    }}
+                    className="text-[11px] font-semibold text-[#123D28] bg-white border border-[#DEDFD5] rounded-lg px-2 py-1 cursor-pointer"
+                  >
+                    {SUBSCRIPTION_FREQUENCY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.shortLabel}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {subscribedDraftItems.length > 0 ? (
+                  <div className="space-y-2">
+                    <div className="text-[11px] text-[#4F554B] flex items-center justify-between">
+                      <span>{subscribedDraftItems.length} item(s) ticked for subscription</span>
+                      <strong className="text-[#123D28]">{formatINR(subscribedSubtotal)} / cycle</strong>
+                    </div>
+                    {onSubscribeItems && (
                       <button
                         type="button"
-                        onClick={() => onSaveForLater(item.id, item.size)}
-                        className="text-[11px] text-[#AE6A2B] hover:text-[#123D28] font-semibold flex items-center gap-1 mt-1.5 transition-colors"
+                        onClick={() => onSubscribeItems(subscribedDraftItems)}
+                        className="w-full py-2.5 px-4 rounded-xl bg-[#EAF2ED] hover:bg-[#DCE9E1] border border-[#123D28] text-[#123D28] font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                       >
-                        <Heart size={11} /> Save for later
+                        <Repeat size={14} />
+                        <span>
+                          Activate Subscription ({subscribedDraftItems.length} item{subscribedDraftItems.length > 1 ? "s" : ""})
+                        </span>
+                        <ArrowRight size={14} />
                       </button>
                     )}
                   </div>
-                </div>
-              ))}
-            </div>
-            <div className="cart-summary">
+                ) : (
+                  <p className="text-[11px] text-[#6C7167]">
+                    Tick the box above or beside any item for scheduled recurring delivery.
+                  </p>
+                )}
+              </div>
+
               <div>
                 <span>Subtotal</span>
                 <strong>{formatINR(subtotal)}</strong>
@@ -1582,409 +1783,6 @@ function ProductDetailModal({
 }
 
 
-function SubscribeModal({
-  subscribingItem,
-  open,
-  onClose,
-  currentUser,
-  onRequireAuth,
-}: {
-  subscribingItem: {
-    product: Product;
-    size: string;
-    unitPrice: number;
-    quantity: number;
-    frequency: string;
-  } | null;
-  open: boolean;
-  onClose: () => void;
-  currentUser: any;
-  onRequireAuth: () => void;
-}) {
-  const [, setLocation] = useLocation();
-  const [selectedAddressId, setSelectedAddressId] = useState<string>("default");
-  const [manualAddress, setManualAddress] = useState({
-    recipientName: "",
-    phone: "",
-    street: "",
-    city: "Erode",
-    state: "Tamil Nadu",
-    pinCode: "638001",
-  });
-  const [deliveryInstructions, setDeliveryInstructions] = useState("");
-  const [paymentPreference, setPaymentPreference] = useState<"COD" | "MANUAL_RENEWAL">("COD");
-  const [createdSub, setCreatedSub] = useState<any>(null);
-
-  const { data: addresses = [] } = trpc.addresses.list.useQuery(undefined, {
-    enabled: Boolean(currentUser && open),
-  });
-
-  const createMutation = trpc.subscriptions.create.useMutation({
-    onSuccess: (sub) => {
-      setCreatedSub(sub);
-      toast.success(`Subscription created successfully: ${sub?.subscriptionNumber || ""}`);
-    },
-    onError: (err) => {
-      toast.error(err.message || "Failed to create subscription");
-    },
-  });
-
-  useEffect(() => {
-    if (currentUser) {
-      setManualAddress((prev) => ({
-        ...prev,
-        recipientName: currentUser.name || "",
-        phone: currentUser.phone || "",
-      }));
-    }
-  }, [currentUser]);
-
-  if (!open || !subscribingItem) return null;
-
-  const itemSubtotal = subscribingItem.unitPrice * subscribingItem.quantity;
-  const shippingFee = itemSubtotal >= 799 ? 0 : 60;
-  const totalPerCycle = itemSubtotal + shippingFee;
-
-  const freqLabel = {
-    "15_DAYS": "Every 15 Days",
-    "30_DAYS": "Every 30 Days (Monthly)",
-    "45_DAYS": "Every 45 Days",
-    "60_DAYS": "Every 60 Days",
-    "90_DAYS": "Every 90 Days",
-  }[subscribingItem.frequency] || "Every 30 Days";
-
-  const handleConfirm = () => {
-    if (!currentUser) {
-      onRequireAuth();
-      return;
-    }
-
-    let deliveryAddress: any = null;
-    if (selectedAddressId !== "manual" && addresses.length > 0) {
-      const chosen = addresses.find((a: any) => a.id === selectedAddressId) || addresses[0];
-      deliveryAddress = {
-        recipientName: chosen.recipientName,
-        phone: chosen.phone,
-        street: chosen.street || chosen.addressLine1,
-        city: chosen.city,
-        state: chosen.state,
-        pinCode: chosen.pinCode,
-      };
-    } else {
-      if (!manualAddress.recipientName || !manualAddress.phone || !manualAddress.street || !manualAddress.pinCode) {
-        toast.error("Please fill in all required delivery address fields.");
-        return;
-      }
-      deliveryAddress = manualAddress;
-    }
-
-    createMutation.mutate({
-      productId: subscribingItem.product.id,
-      quantity: subscribingItem.quantity,
-      frequency: subscribingItem.frequency as any,
-      deliveryAddress,
-      deliveryInstructions: deliveryInstructions || undefined,
-      paymentPreference,
-    });
-  };
-
-  return (
-    <div className="modal-shell" role="dialog" aria-modal="true">
-      <button className="drawer-overlay" onClick={onClose} aria-label="Close subscription setup" />
-      <div className="relative bg-[#FBF8F0] w-full max-w-xl mx-auto rounded-2xl shadow-2xl overflow-hidden z-50 border border-[#123D28]/15 my-6 max-h-[90vh] flex flex-col">
-        {/* Header */}
-        <div className="bg-[#123D28] text-white p-5 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-[#E5C378]">
-              <Repeat size={18} />
-            </div>
-            <div>
-              <h2 className="text-base font-serif font-bold text-[#E5C378]">Set Up Botanical Subscription</h2>
-              <p className="text-xs text-white/80">Automated recurring wellness delivery</p>
-            </div>
-          </div>
-          <button onClick={onClose} className="text-white/70 hover:text-white p-1 rounded-lg">
-            <X size={18} />
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="p-5 overflow-y-auto space-y-4 text-xs">
-          {createdSub ? (
-            <div className="text-center py-6 space-y-3">
-              <div className="w-14 h-14 bg-emerald-100 text-emerald-800 rounded-full flex items-center justify-center mx-auto">
-                <CheckCircle2 size={32} />
-              </div>
-              <h3 className="text-lg font-serif font-bold text-[#123D28]">Subscription Activated!</h3>
-              <p className="text-xs text-[#4F554B] max-w-sm mx-auto">
-                Your botanical subscription <span className="font-mono font-bold text-[#123D28]">{createdSub.subscriptionNumber}</span> is now active.
-              </p>
-              <div className="p-3 bg-white border border-[#123D28]/10 rounded-xl text-left max-w-sm mx-auto space-y-1 text-xs">
-                <div><strong>Product:</strong> {createdSub.productName} ({createdSub.variantLabel})</div>
-                <div><strong>Frequency:</strong> {freqLabel}</div>
-                <div><strong>Per Cycle Total:</strong> ₹{createdSub.totalPerCycle}</div>
-                <div><strong>Payment:</strong> {createdSub.paymentPreference === "COD" ? "Cash on Delivery" : "Online Renewal"}</div>
-                <div><strong>Next Scheduled Delivery:</strong> {createdSub.nextDeliveryDate?.slice(0, 10)}</div>
-              </div>
-              <div className="pt-2 flex justify-center gap-2">
-                <button
-                  type="button"
-                  className="py-2 px-4 bg-[#123D28] text-white rounded-xl font-bold hover:bg-[#0B2518] transition-colors"
-                  onClick={() => {
-                    onClose();
-                    setLocation("/account?tab=subscriptions");
-                  }}
-                >
-                  View My Subscriptions
-                </button>
-                <button
-                  type="button"
-                  className="py-2 px-4 bg-gray-200 text-gray-800 rounded-xl font-bold hover:bg-gray-300 transition-colors"
-                  onClick={onClose}
-                >
-                  Continue Shopping
-                </button>
-              </div>
-            </div>
-          ) : !currentUser ? (
-            <div className="text-center py-6 space-y-3">
-              <UserRound size={36} className="mx-auto text-[#123D28]" />
-              <h3 className="text-base font-serif font-bold text-[#123D28]">Sign In to Subscribe</h3>
-              <p className="text-xs text-[#4F554B] max-w-sm mx-auto">
-                Please log in or create an account to manage recurring subscription orders, addresses, and delivery schedules.
-              </p>
-              <button
-                type="button"
-                className="py-2.5 px-6 bg-[#123D28] text-white rounded-xl font-bold hover:bg-[#0B2518] transition-colors"
-                onClick={() => {
-                  onClose();
-                  onRequireAuth();
-                }}
-              >
-                Sign In / Register &rarr;
-              </button>
-            </div>
-          ) : (
-            <>
-              {/* Product preview */}
-              <div className="flex items-center gap-3 p-3 bg-white border border-[#123D28]/15 rounded-xl">
-                <img
-                  src={subscribingItem.product.image}
-                  alt={subscribingItem.product.name}
-                  className="w-16 h-16 rounded-lg object-cover border border-[#123D28]/10"
-                  onError={(e: any) => { e.target.src = "/images/products/packaged/pouch_001.png"; }}
-                />
-                <div className="flex-1">
-                  <div className="font-bold text-[#123D28] text-sm">{subscribingItem.product.name}</div>
-                  <div className="text-gray-500 text-xs">Pack: {subscribingItem.size} · Qty: {subscribingItem.quantity}</div>
-                  <div className="text-xs font-semibold text-[#AE6A2B] mt-0.5">{freqLabel}</div>
-                </div>
-                <div className="text-right">
-                  <div className="text-xs text-gray-500">Cycle Total</div>
-                  <div className="text-sm font-bold text-[#123D28]">₹{totalPerCycle}</div>
-                </div>
-              </div>
-
-              {/* Delivery Address */}
-              <div className="space-y-2">
-                <label className="font-bold text-[#123D28] block">Delivery Address</label>
-                {addresses.length > 0 && (
-                  <div className="space-y-1.5 mb-2">
-                    {addresses.map((addr: any) => (
-                      <label
-                        key={addr.id}
-                        className={`p-2.5 rounded-xl border flex items-start gap-2.5 cursor-pointer transition-colors ${selectedAddressId === addr.id ? "border-[#123D28] bg-[#EAF2ED]" : "border-gray-200 bg-white"
-                          }`}
-                      >
-                        <input
-                          type="radio"
-                          name="subAddress"
-                          checked={selectedAddressId === addr.id}
-                          onChange={() => setSelectedAddressId(addr.id)}
-                          className="mt-0.5"
-                        />
-                        <div className="flex-1 text-xs">
-                          <span className="font-bold text-gray-900">{addr.recipientName}</span> ({addr.phone})
-                          <div className="text-gray-600">{addr.street || addr.addressLine1}, {addr.city}, {addr.state} - {addr.pinCode}</div>
-                        </div>
-                      </label>
-                    ))}
-                    <label
-                      className={`p-2.5 rounded-xl border flex items-center gap-2.5 cursor-pointer transition-colors ${selectedAddressId === "manual" ? "border-[#123D28] bg-[#EAF2ED]" : "border-gray-200 bg-white"
-                        }`}
-                    >
-                      <input
-                        type="radio"
-                        name="subAddress"
-                        checked={selectedAddressId === "manual"}
-                        onChange={() => setSelectedAddressId("manual")}
-                      />
-                      <span className="font-bold text-gray-900">Enter a different delivery address</span>
-                    </label>
-                  </div>
-                )}
-
-                {(addresses.length === 0 || selectedAddressId === "manual") && (
-                  <div className="p-3 bg-white border border-gray-200 rounded-xl space-y-2">
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <span className="text-gray-600 block mb-1">Recipient Name</span>
-                        <input
-                          type="text"
-                          value={manualAddress.recipientName}
-                          onChange={(e) => setManualAddress({ ...manualAddress, recipientName: e.target.value })}
-                          className="w-full p-2 border border-gray-300 rounded-lg text-xs"
-                          placeholder="Full Name"
-                        />
-                      </div>
-                      <div>
-                        <span className="text-gray-600 block mb-1">Phone Number</span>
-                        <input
-                          type="tel"
-                          value={manualAddress.phone}
-                          onChange={(e) => setManualAddress({ ...manualAddress, phone: e.target.value })}
-                          className="w-full p-2 border border-gray-300 rounded-lg text-xs"
-                          placeholder="+91 98765 43210"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <span className="text-gray-600 block mb-1">Street Address</span>
-                      <input
-                        type="text"
-                        value={manualAddress.street}
-                        onChange={(e) => setManualAddress({ ...manualAddress, street: e.target.value })}
-                        className="w-full p-2 border border-gray-300 rounded-lg text-xs"
-                        placeholder="House / Street / Area"
-                      />
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <div>
-                        <span className="text-gray-600 block mb-1">City</span>
-                        <input
-                          type="text"
-                          value={manualAddress.city}
-                          onChange={(e) => setManualAddress({ ...manualAddress, city: e.target.value })}
-                          className="w-full p-2 border border-gray-300 rounded-lg text-xs"
-                        />
-                      </div>
-                      <div>
-                        <span className="text-gray-600 block mb-1">State</span>
-                        <input
-                          type="text"
-                          value={manualAddress.state}
-                          onChange={(e) => setManualAddress({ ...manualAddress, state: e.target.value })}
-                          className="w-full p-2 border border-gray-300 rounded-lg text-xs"
-                        />
-                      </div>
-                      <div>
-                        <span className="text-gray-600 block mb-1">PIN Code</span>
-                        <input
-                          type="text"
-                          value={manualAddress.pinCode}
-                          onChange={(e) => setManualAddress({ ...manualAddress, pinCode: e.target.value })}
-                          className="w-full p-2 border border-gray-300 rounded-lg text-xs"
-                          placeholder="638001"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Delivery Instructions */}
-              <div>
-                <label className="font-bold text-[#123D28] block mb-1">Delivery Instructions (Optional)</label>
-                <input
-                  type="text"
-                  value={deliveryInstructions}
-                  onChange={(e) => setDeliveryInstructions(e.target.value)}
-                  placeholder="e.g. Leave with security / Ring bell twice"
-                  className="w-full p-2 border border-gray-300 rounded-lg text-xs bg-white"
-                />
-              </div>
-
-              {/* Payment Preference */}
-              <div className="space-y-1.5">
-                <label className="font-bold text-[#123D28] block">Payment Method per Cycle</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <label
-                    className={`p-2.5 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${paymentPreference === "COD" ? "border-[#123D28] bg-[#EAF2ED]" : "border-gray-200 bg-white"
-                      }`}
-                  >
-                    <input
-                      type="radio"
-                      name="paymentPref"
-                      checked={paymentPreference === "COD"}
-                      onChange={() => setPaymentPreference("COD")}
-                    />
-                    <div>
-                      <div className="font-bold text-gray-900">Cash on Delivery</div>
-                      <div className="text-[10px] text-gray-500">Pay cash upon parcel delivery</div>
-                    </div>
-                  </label>
-                  <label
-                    className={`p-2.5 rounded-xl border flex items-center gap-2 cursor-pointer transition-colors ${paymentPreference === "MANUAL_RENEWAL" ? "border-[#123D28] bg-[#EAF2ED]" : "border-gray-200 bg-white"
-                      }`}
-                  >
-                    <input
-                      type="radio"
-                      name="paymentPref"
-                      checked={paymentPreference === "MANUAL_RENEWAL"}
-                      onChange={() => setPaymentPreference("MANUAL_RENEWAL")}
-                    />
-                    <div>
-                      <div className="font-bold text-gray-900">Online Renewal</div>
-                      <div className="text-[10px] text-gray-500">Pay via UPI/Card per due cycle</div>
-                    </div>
-                  </label>
-                </div>
-              </div>
-
-              {/* Financial Breakdown */}
-              <div className="p-3 bg-white border border-[#123D28]/15 rounded-xl space-y-1">
-                <div className="flex justify-between text-gray-600">
-                  <span>Product Subtotal ({subscribingItem.quantity} unit{subscribingItem.quantity > 1 ? "s" : ""})</span>
-                  <span>₹{itemSubtotal}</span>
-                </div>
-                <div className="flex justify-between text-gray-600">
-                  <span>Shipping Fee</span>
-                  <span>{shippingFee === 0 ? <strong className="text-emerald-700">Free</strong> : `₹${shippingFee}`}</span>
-                </div>
-                <div className="border-t border-gray-200 pt-1 flex justify-between font-bold text-[#123D28] text-sm">
-                  <span>Per Cycle Total</span>
-                  <span>₹{totalPerCycle}</span>
-                </div>
-              </div>
-
-              {/* Action buttons */}
-              <div className="pt-2 flex justify-end gap-2">
-                <button
-                  type="button"
-                  className="py-2.5 px-4 rounded-xl border border-gray-300 font-semibold text-gray-700 hover:bg-gray-100 transition-colors"
-                  onClick={onClose}
-                  disabled={createMutation.isPending}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="py-2.5 px-6 rounded-xl bg-[#123D28] hover:bg-[#0B2518] text-white font-bold transition-colors flex items-center gap-2"
-                  onClick={handleConfirm}
-                  disabled={createMutation.isPending}
-                >
-                  {createMutation.isPending ? "Activating..." : "Confirm & Start Subscription"}
-                  <Repeat size={14} />
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function AccountModal({
   open,
   onClose,
@@ -2165,6 +1963,7 @@ function MobileMenu({
           <button onClick={() => { onClose(); setLocation("/products"); }}>Products <ArrowRight size={16} /></button>
           <button onClick={() => { onClose(); setLocation("/account"); }}>My Account (Orders & Helpdesk) <ArrowRight size={16} /></button>
           <button onClick={() => { onClose(); setLocation("/bulk-enquiry"); }}>Bulk / Wholesale <ArrowRight size={16} /></button>
+          <button onClick={() => { onClose(); setLocation("/product-enquiry"); }}>New Product Enquiry <ArrowRight size={16} /></button>
           <button onClick={() => { onClose(); setLocation("/about"); }}>About <ArrowRight size={16} /></button>
           <button onClick={() => { onClose(); setLocation("/contact"); }}>Contact <ArrowRight size={16} /></button>
           <button onClick={() => { onClose(); setLocation("/track-order"); }}>Track Order <ArrowRight size={16} /></button>
@@ -2193,13 +1992,8 @@ export default function Home() {
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [subscribingItem, setSubscribingItem] = useState<{
-    product: Product;
-    size: string;
-    unitPrice: number;
-    quantity: number;
-    frequency: string;
-  } | null>(null);
+  const [subscribingItems, setSubscribingItems] = useState<SubscriptionDraftItem[]>([]);
+  const [subscribingFromCart, setSubscribingFromCart] = useState(false);
 
   // Deep linking and clean URL routing
   const [matchProduct, productParams] = useRoute("/products/:slug");
@@ -2472,12 +2266,12 @@ export default function Home() {
             <picture>
               <source
                 type="image/webp"
-                srcSet="/images/hero/trinayaa_home_hero_banner_4k.webp?v=5 3840w, /images/hero/trinayaa_home_hero_banner_2x.webp?v=5 2880w, /images/hero/trinayaa_home_hero_banner.webp?v=5 1920w"
+                srcSet="/images/hero/trinayaa_home_hero_banner_4k.webp?v=6 3840w, /images/hero/trinayaa_home_hero_banner_2x.webp?v=6 2880w, /images/hero/trinayaa_home_hero_banner.webp?v=6 1920w"
                 sizes="(max-width: 768px) 100vw, (max-width: 1200px) 100vw, 1400px"
               />
               <img
-                src="/images/hero/trinayaa_home_hero_banner_2x.jpg?v=5"
-                srcSet="/images/hero/trinayaa_home_hero_banner_4k.jpg?v=5 3840w, /images/hero/trinayaa_home_hero_banner_2x.jpg?v=5 2880w, /images/hero/trinayaa_home_hero_banner.jpg?v=5 1920w"
+                src="/images/hero/trinayaa_home_hero_banner_2x.jpg?v=6"
+                srcSet="/images/hero/trinayaa_home_hero_banner_4k.jpg?v=6 3840w, /images/hero/trinayaa_home_hero_banner_2x.jpg?v=6 2880w, /images/hero/trinayaa_home_hero_banner.jpg?v=6 1920w"
                 sizes="(max-width: 768px) 100vw, (max-width: 1200px) 100vw, 1400px"
                 alt="TRINAYAA — Rooted in Nature. Made for Everyday Wellness. Natural Herbs, Seeds, Raw Powders."
                 className="w-full h-auto object-cover block transition-transform duration-700 group-hover:scale-[1.006]"
@@ -2600,17 +2394,20 @@ export default function Home() {
 
           {/* Central Call to Action Card */}
           <div className="bg-[#FAF6EE] border border-[#E5DECF] rounded-3xl p-8 sm:p-10 text-center relative overflow-hidden">
-            <div className="max-w-2xl mx-auto relative z-10">
+            <div className="max-w-5xl mx-auto relative z-10">
               <span className="eyebrow text-xs font-bold uppercase tracking-widest text-[#AE6A2B] block mb-2">
                 162 AUTHENTIC BOTANICALS READY TO SHIP
               </span>
               <h3 className="font-serif text-2xl sm:text-3xl font-bold text-[#123D28] mb-3">
                 Explore Our Complete Botanical Catalogue
               </h3>
-              <p className="text-xs sm:text-sm text-[#4B5046] mb-6 leading-relaxed">
+              <p className="text-xs sm:text-sm text-[#4B5046] max-w-2xl mx-auto mb-5 leading-relaxed">
                 Discover our full range of 24 natural seeds, 63 raw herbal powders, and 75 whole herbs—all categorized, searchable, and delivered fresh across India.
               </p>
-              <div className="flex flex-wrap items-center justify-center gap-3">
+
+              <CompanyHistorySlideshow />
+
+              <div className="flex flex-wrap items-center justify-center gap-3 mt-2">
                 <button
                   type="button"
                   onClick={() => setLocation("/products")}
@@ -2678,6 +2475,11 @@ export default function Home() {
         onClose={() => setCartOpen(false)}
         onUpdate={updateCart}
         onRemove={removeCart}
+        onSubscribeItems={(items) => {
+          setCartOpen(false);
+          setSubscribingFromCart(true);
+          setSubscribingItems(items);
+        }}
         onCheckout={() => {
           setCartOpen(false);
           if (!currentUser) {
@@ -2715,18 +2517,32 @@ export default function Home() {
         }}
         onAdd={addToCart}
         onSubscribe={(prod, size, price, qty, freq) => {
-          setSubscribingItem({ product: prod, size, unitPrice: price, quantity: qty, frequency: freq });
+          setSubscribingFromCart(false);
+          setSubscribingItems([{ product: prod, size, unitPrice: price, quantity: qty, frequency: freq }]);
         }}
         isWishlisted={selectedProduct ? wishlist.has(selectedProduct.id) : false}
         onWishlist={() => selectedProduct && toggleWishlist(selectedProduct.id)}
       />
 
       <SubscribeModal
-        subscribingItem={subscribingItem}
-        open={Boolean(subscribingItem)}
-        onClose={() => setSubscribingItem(null)}
+        subscribingItems={subscribingItems}
+        open={subscribingItems.length > 0}
+        onClose={() => {
+          setSubscribingItems([]);
+          setSubscribingFromCart(false);
+        }}
         currentUser={currentUser}
         onRequireAuth={() => setAuthModalOpen(true)}
+        onSuccess={(_created, sourceItems) => {
+          if (subscribingFromCart) {
+            const subMapNow = loadCartSubscriptionMap();
+            for (const src of sourceItems) {
+              removeCart(src.product.id, src.size);
+              delete subMapNow[makeCartSubKey(src.product.id, src.size)];
+            }
+            saveCartSubscriptionMap(subMapNow);
+          }
+        }}
       />
 
       <AuthModal

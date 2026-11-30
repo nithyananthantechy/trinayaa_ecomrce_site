@@ -94,6 +94,8 @@ export default function TrackOrder() {
           <nav className="desktop-nav track-nav">
             <button onClick={() => setLocation("/")}>Home</button>
             <button onClick={() => setLocation("/products")}>Products</button>
+            <button onClick={() => setLocation("/bulk-enquiry")}>Bulk Enquiry</button>
+            <button onClick={() => setLocation("/product-enquiry")}>New Product Enquiry</button>
             <button onClick={() => setLocation("/about")}>About</button>
             <button onClick={() => setLocation("/contact")}>Contact</button>
           </nav>
