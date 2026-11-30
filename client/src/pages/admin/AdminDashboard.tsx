@@ -1,4 +1,5 @@
 import BrandMark from "@/components/BrandMark";
+import { OFFICIAL_BRAND_INFO } from "@shared/brandInfo";
 import SupportHelpdeskTab from "./SupportHelpdeskTab";
 import CustomerFeedbackTab from "./CustomerFeedbackTab";
 import AiImageStudioTab from "./AiImageStudioTab";
@@ -335,12 +336,12 @@ export default function AdminDashboard() {
   const [facebookInput, setFacebookInput] = useState("");
   const [whatsappPhoneInput, setWhatsappPhoneInput] = useState("");
   const [whatsappMsgInput, setWhatsappMsgInput] = useState("");
-  const [gstInput, setGstInput] = useState("33AABCT9988F1Z2");
+  const [gstInput, setGstInput] = useState<string>(OFFICIAL_BRAND_INFO.gstin);
   const [msmeInput, setMsmeInput] = useState("");
 
   useEffect(() => {
     if (content) {
-      setGstInput(content.gst_number ?? "33AABCT9988F1Z2");
+      setGstInput(content.gst_number ?? OFFICIAL_BRAND_INFO.gstin);
       setMsmeInput(content.msme_number ?? "");
     }
   }, [content]);
@@ -2305,7 +2306,7 @@ export default function AdminDashboard() {
                           value={gstInput}
                           onChange={(e) => setGstInput(e.target.value)}
                           onBlur={(e) => saveContentMutation.mutate({ key: "gst_number", value: e.target.value.trim() })}
-                          placeholder="e.g., 33AABCT9988F1Z2"
+                          placeholder={`e.g., ${OFFICIAL_BRAND_INFO.gstin}`}
                           className="w-full px-3 py-2 text-xs font-mono border border-[#DEDFD5] rounded-lg bg-[#FBF8F0]"
                         />
                       </div>
@@ -2319,6 +2320,14 @@ export default function AdminDashboard() {
                           placeholder="e.g., UDYAM-TN-06-0000000"
                           className="w-full px-3 py-2 text-xs font-mono border border-[#DEDFD5] rounded-lg bg-[#FBF8F0]"
                         />
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#FBF8F0] border border-[#DEDFD5] text-[11px] text-[#4B5046] space-y-1">
+                      <div>
+                        <strong className="text-[#123D28]">Registered Legal Name:</strong> {OFFICIAL_BRAND_INFO.legalName} ({OFFICIAL_BRAND_INFO.constitution}) · <strong className="text-[#123D28]">Trade Name:</strong> {OFFICIAL_BRAND_INFO.tradeName}
+                      </div>
+                      <div>
+                        <strong className="text-[#123D28]">Principal Place of Business:</strong> {OFFICIAL_BRAND_INFO.fullAddress}
                       </div>
                     </div>
                   </div>
@@ -4395,6 +4404,9 @@ function OrderDocumentStudioModal({
                     <div className="grid grid-cols-2 gap-4 mb-4 border border-black p-2.5 bg-gray-50/40 text-[10px]">
                       <div>
                         <span className="font-bold uppercase text-gray-700 block mb-1">SUPPLIER / TAX DETAILS</span>
+                        <div>
+                          <strong>Legal Name / Prop:</strong> {invoice.sellerDetails.legalName || OFFICIAL_BRAND_INFO.legalName} ({invoice.sellerDetails.constitution || OFFICIAL_BRAND_INFO.constitution})
+                        </div>
                         <div><strong>GSTIN:</strong> {invoice.sellerDetails.gstin}</div>
                         <div><strong>PAN:</strong> {invoice.sellerDetails.pan}</div>
                         <div><strong>FSSAI Lic:</strong> {invoice.sellerDetails.fssaiNumber}</div>
@@ -4738,8 +4750,9 @@ function OrderDocumentStudioModal({
                       <div className="border-t border-black pt-1.5 text-[8px] text-gray-700 flex justify-between items-end">
                         <div>
                           <strong>RETURN / FROM:</strong><br />
-                          {sticker.from.name}, Erode, TN - 638011<br />
-                          Ph: +91 94422 18990
+                          {sticker.from.name} (Prop: {OFFICIAL_BRAND_INFO.legalName})<br />
+                          {sticker.from.addressLine || OFFICIAL_BRAND_INFO.fullAddress}<br />
+                          GSTIN: {OFFICIAL_BRAND_INFO.gstin} · Ph: +91 94422 18990
                         </div>
                         <div className="text-right font-mono font-bold text-[9px]">
                           {sticker.stickerNumber}

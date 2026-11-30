@@ -24,7 +24,7 @@ const COMPANY_HISTORY_SLIDES: HistorySlide[] = [
     step: "01",
     tag: "Our Origin",
     title: "Born in Erode, Tamil Nadu",
-    subtitle: "TRINAYAA ENTERPRISES · Erode – 638002",
+    subtitle: "TRINAYAA ENTERPRISES · Moolapalayam, Erode – 638002",
     description:
       "Founded in India’s Turmeric Heartland with one clear conviction: everyday wellness begins with clean, uncompromised single-origin botanicals sourced directly from smallholder farming communities across Western Tamil Nadu.",
     highlights: ["Direct Farm Sourcing", "Single-Origin Harvest", "Zero Middlemen"],

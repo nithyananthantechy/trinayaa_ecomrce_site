@@ -1,5 +1,6 @@
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
+import { OFFICIAL_BRAND_INFO } from "@shared/brandInfo";
 import {
   Leaf,
   ShieldCheck,
@@ -263,7 +264,7 @@ export default function About() {
                   GST Number (GSTIN)
                 </span>
                 <span className="font-mono text-xs sm:text-sm font-bold text-[#123D28] mt-0.5 block">
-                  {siteContent.gst_number?.trim() || "33AABCT9988F1Z2"}
+                  {siteContent.gst_number?.trim() || OFFICIAL_BRAND_INFO.gstin}
                 </span>
               </div>
               <div className="bg-white border border-[#E5DECF] rounded-xl px-4 py-3">
@@ -272,6 +273,17 @@ export default function About() {
                 </span>
                 <span className="font-mono text-xs sm:text-sm font-bold text-[#123D28] mt-0.5 block">
                   {siteContent.msme_number?.trim() || "Registered · Erode, Tamil Nadu"}
+                </span>
+              </div>
+              <div className="bg-white border border-[#E5DECF] rounded-xl px-4 py-3 sm:col-span-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#8E734B] block">
+                  Registered Trade &amp; Legal Identity
+                </span>
+                <span className="text-xs sm:text-sm font-bold text-[#123D28] mt-0.5 block">
+                  {OFFICIAL_BRAND_INFO.tradeName} · Prop: {OFFICIAL_BRAND_INFO.legalName} ({OFFICIAL_BRAND_INFO.constitution})
+                </span>
+                <span className="text-[11px] text-[#4B5046] mt-0.5 block">
+                  {OFFICIAL_BRAND_INFO.fullAddress}
                 </span>
               </div>
             </div>

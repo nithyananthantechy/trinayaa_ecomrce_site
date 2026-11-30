@@ -1,6 +1,7 @@
 import React from "react";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
+import { OFFICIAL_BRAND_INFO } from "@shared/brandInfo";
 import BrandMark from "./BrandMark";
 import WhatsAppIcon from "./WhatsAppIcon";
 import {
@@ -198,9 +199,12 @@ export default function StoreFooter() {
               <div className="flex items-start gap-2.5">
                 <MapPin size={16} className="text-[#0B2D1D] shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-bold text-[13px] sm:text-sm text-[#0B2D1D]">TRINAYAA ENTERPRISES</p>
+                  <p className="font-bold text-[13px] sm:text-sm text-[#0B2D1D]">{OFFICIAL_BRAND_INFO.tradeName}</p>
                   <p className="text-xs text-[#0B2D1D]/90 font-medium leading-snug">
-                    Erode, Tamil Nadu – 638 001, India
+                    {OFFICIAL_BRAND_INFO.address.building}, {OFFICIAL_BRAND_INFO.address.street}, {OFFICIAL_BRAND_INFO.address.locality}, {OFFICIAL_BRAND_INFO.address.city}, {OFFICIAL_BRAND_INFO.address.state} – {OFFICIAL_BRAND_INFO.address.pinCode}
+                  </p>
+                  <p className="text-[11px] font-mono text-[#0B2D1D]/80 mt-0.5">
+                    GSTIN: {OFFICIAL_BRAND_INFO.gstin}
                   </p>
                 </div>
               </div>

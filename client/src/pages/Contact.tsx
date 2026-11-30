@@ -2,6 +2,7 @@ import { useState, FormEvent } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { OFFICIAL_BRAND_INFO } from "@shared/brandInfo";
 import {
   Phone,
   Mail,
@@ -214,12 +215,18 @@ export default function Contact() {
             <div className="w-12 h-12 rounded-xl bg-[#EAE3D2] text-[#123D28] flex items-center justify-center mb-5">
               <MapPin size={24} />
             </div>
-            <h2 className="font-serif text-lg font-bold text-[#123D28] mb-1">Packaging Facility</h2>
-            <p className="text-xs text-[#6C7167] mb-1">TRINAYAA ENTERPRISES</p>
+            <h2 className="font-serif text-lg font-bold text-[#123D28] mb-1">Principal Place of Business</h2>
+            <p className="text-xs text-[#6C7167] mb-1">
+              {OFFICIAL_BRAND_INFO.tradeName} · Prop: {OFFICIAL_BRAND_INFO.legalName}
+            </p>
             <address className="not-italic text-xs text-[#4B5046] leading-relaxed">
-              42, Kongu Nagar, Erode,<br />
-              Tamil Nadu – 638002, India
+              {OFFICIAL_BRAND_INFO.address.building}, {OFFICIAL_BRAND_INFO.address.street},<br />
+              {OFFICIAL_BRAND_INFO.address.landmark}, {OFFICIAL_BRAND_INFO.address.locality},<br />
+              {OFFICIAL_BRAND_INFO.address.city}, {OFFICIAL_BRAND_INFO.address.state} – {OFFICIAL_BRAND_INFO.address.pinCode}, India
             </address>
+            <div className="mt-2 text-[11px] font-mono font-semibold text-[#123D28]">
+              GSTIN: {OFFICIAL_BRAND_INFO.gstin}
+            </div>
           </div>
         </div>
 

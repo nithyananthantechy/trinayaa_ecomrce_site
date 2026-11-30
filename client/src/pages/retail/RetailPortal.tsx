@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef } from "react";
+import { OFFICIAL_BRAND_INFO } from "@shared/brandInfo";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
@@ -2201,15 +2202,17 @@ export default function RetailPortal() {
               {/* Header */}
               <div className="text-center border-b border-[#E2E8F0] pb-4">
                 <div className="font-serif font-bold text-xl text-[#123D28] tracking-tight">
-                  TRINAYAA ENTERPRISES
+                  {OFFICIAL_BRAND_INFO.tradeName}
                 </div>
                 <div className="text-[11px] text-[#64748B] mt-0.5">
-                  Pure Seeds · Raw Powders · True Herbs
+                  Pure Seeds · Raw Powders · True Herbs · Prop: {OFFICIAL_BRAND_INFO.legalName}
                 </div>
                 <div className="text-[10px] text-[#475569] mt-1">
                   {selectedInvoice.branchName || myBranch?.name} · {selectedInvoice.branchAddress || myBranch?.address}
                   <br />
-                  Ph: {selectedInvoice.branchPhone || myBranch?.phone} · GST Exempted Handcrafted Botanicals
+                  Regd: {OFFICIAL_BRAND_INFO.fullAddress}
+                  <br />
+                  Ph: {selectedInvoice.branchPhone || myBranch?.phone} · GSTIN: {OFFICIAL_BRAND_INFO.gstin}
                 </div>
               </div>
 

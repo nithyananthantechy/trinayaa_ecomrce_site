@@ -25,7 +25,7 @@ const STATIC_POLICIES: Record<string, PolicyContent> = {
       {
         heading: "1. Order Processing & Dispatch",
         paragraphs: [
-          "All orders placed on TRINAYAA (https://trinayaa.in) are processed and dispatched directly from our dedicated traditional herb packaging facility in Erode, Tamil Nadu – 638002.",
+          "All orders placed on TRINAYAA ENTERPRISES (https://trinayaa.in) are processed and dispatched directly from our registered facility at 109/4, Vinayagar Kovil 7th Street, Behind Central Warehouse, Moolapalayam, Erode, Tamil Nadu – 638002.",
           "Orders placed before 2:00 PM IST on business days are dispatched within 24 to 48 hours following payment verification. Orders placed on Sundays or national holidays are dispatched on the next operational business day.",
         ],
       },
@@ -226,7 +226,7 @@ const STATIC_POLICIES: Record<string, PolicyContent> = {
         bullets: [
           "Customer Support Email: support@trinayaa.in",
           "Customer Helpline: +91 94422 18990",
-          "Registered Facility Address: TRINAYAA ENTERPRISES, Erode, Tamil Nadu – 638002, India",
+          "Registered Business Address: TRINAYAA ENTERPRISES (Prop: PAVAN KUMAR K), 109/4, Vinayagar Kovil 7th Street, Behind Central Warehouse, Moolapalayam, Erode, Tamil Nadu – 638002, India · GSTIN: 33ETIPP8493K1ZU",
         ],
       },
       {

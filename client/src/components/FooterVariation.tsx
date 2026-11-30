@@ -500,9 +500,9 @@ export default function FooterVariation({
                 <p className="leading-relaxed opacity-90 flex items-start gap-1.5">
                   <MapPin size={14} className="shrink-0 mt-0.5 text-emerald-600" />
                   <span>
-                    42, Kongu Nagar, Erode,
+                    109/4, Vinayagar Kovil 7th Street, Moolapalayam,
                     <br />
-                    Tamil Nadu – 638002, India
+                    Erode, Tamil Nadu – 638002, India
                   </span>
                 </p>
                 <p className="flex items-center gap-1.5">

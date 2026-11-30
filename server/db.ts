@@ -6,6 +6,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { notificationsService, type OrderNotificationEvent } from "./notifications.ts";
 import { generateWhatsAppLink, isValidSocialUrl } from "./sanitize.ts";
+import { OFFICIAL_BRAND_INFO } from "../shared/brandInfo";
 
 // Path to SQLite database
 const rawDbUrl = (process.env.DATABASE_URL || "").replace(/^(sqlite:|file:)/, "");
@@ -943,6 +944,13 @@ function initTables(db: any) {
     const now = new Date().toISOString();
     db.prepare("INSERT OR REPLACE INTO site_content (key, value, updatedAt) VALUES (?, ?, ?)")
       .run("top_banner", "Pan India Delivery · Handcrafted Botanical Wellness · Pure Herbs, Natural Seeds & Raw Powders", now);
+  }
+
+  const gstCheck = db.prepare("SELECT value FROM site_content WHERE key = 'gst_number'").get() as { value: string } | undefined;
+  if (!gstCheck || !gstCheck.value?.trim() || gstCheck.value.trim() === "33AABCT9988F1Z2") {
+    const now = new Date().toISOString();
+    db.prepare("INSERT OR REPLACE INTO site_content (key, value, updatedAt) VALUES (?, ?, ?)")
+      .run("gst_number", OFFICIAL_BRAND_INFO.gstin, now);
   }
 }
 
@@ -3255,8 +3263,8 @@ export const ordersRepo = {
       orderStatus: enriched.orderStatus,
       trackingNumber: enriched.trackingNumber || null,
       carrier: enriched.carrier || null,
-      dispatchHq: "TRINAYAA Erode Fulfillment Centre, Tamil Nadu",
-      signatory: "Authorized Dispatch Supervisor - TRINAYAA ENTERPRISES",
+      dispatchHq: `${OFFICIAL_BRAND_INFO.tradeName} · ${OFFICIAL_BRAND_INFO.fullAddress}`,
+      signatory: `Authorized Dispatch Supervisor - ${OFFICIAL_BRAND_INFO.tradeName}`,
     };
   },
 
@@ -3356,14 +3364,16 @@ export const ordersRepo = {
         day: "numeric",
       }),
       sellerDetails: {
-        companyName: "TRINAYAA ENTERPRISES",
+        companyName: OFFICIAL_BRAND_INFO.tradeName,
+        legalName: OFFICIAL_BRAND_INFO.legalName,
+        constitution: OFFICIAL_BRAND_INFO.constitution,
         tagline: "Pure Seeds • Raw Powders • True Herbs",
-        registeredOffice: "14/2, Perundurai Road, Erode, Tamil Nadu - 638 011, India",
-        fulfillmentCenter: "TRINAYAA Erode Fulfillment Centre, Erode HQ",
-        state: "Tamil Nadu",
-        stateCode: "33",
-        gstin: "33AABCT9988F1Z2",
-        pan: "AABCT9988F",
+        registeredOffice: `${OFFICIAL_BRAND_INFO.fullAddress}, India`,
+        fulfillmentCenter: `${OFFICIAL_BRAND_INFO.tradeName}, ${OFFICIAL_BRAND_INFO.shortAddress}`,
+        state: OFFICIAL_BRAND_INFO.address.state,
+        stateCode: OFFICIAL_BRAND_INFO.address.stateCode,
+        gstin: (siteContentRepo.get("gst_number") || "").trim() || OFFICIAL_BRAND_INFO.gstin,
+        pan: OFFICIAL_BRAND_INFO.pan,
         fssaiNumber: "12423008000451",
         contactEmail: "support@trinayaa.com",
         contactPhone: "+91 94422 18990",
@@ -3492,10 +3502,11 @@ export const ordersRepo = {
         day: "numeric",
       }),
       consignor: {
-        name: "TRINAYAA ENTERPRISES",
-        address: "14/2, Perundurai Road, Erode, Tamil Nadu - 638 011",
-        fulfillmentCenter: "TRINAYAA Erode Warehouse & Dispatch Facility",
-        gstin: "33AABCT9988F1Z2",
+        name: OFFICIAL_BRAND_INFO.tradeName,
+        legalName: OFFICIAL_BRAND_INFO.legalName,
+        address: OFFICIAL_BRAND_INFO.fullAddress,
+        fulfillmentCenter: `${OFFICIAL_BRAND_INFO.tradeName} Warehouse & Dispatch Facility`,
+        gstin: (siteContentRepo.get("gst_number") || "").trim() || OFFICIAL_BRAND_INFO.gstin,
         phone: "+91 94422 18990",
       },
       consignee: {
@@ -3584,10 +3595,10 @@ export const ordersRepo = {
         day: "numeric",
       }),
       from: {
-        name: "TRINAYAA ENTERPRISES",
-        addressLine: "14/2, Perundurai Road, Erode, Tamil Nadu - 638 011",
+        name: OFFICIAL_BRAND_INFO.tradeName,
+        addressLine: OFFICIAL_BRAND_INFO.fullAddress,
         contact: "+91 94422 18990 | dispatch@trinayaa.com",
-        originHub: "ED-01 (Erode Dispatch HQ)",
+        originHub: "ED-01 (Moolapalayam, Erode - 638002)",
       },
       to: {
         name: recipientName,

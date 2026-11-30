@@ -7,6 +7,7 @@
  */
 
 import * as db from "./db";
+import { OFFICIAL_BRAND_INFO } from "../shared/brandInfo";
 
 export interface PageSeoConfig {
   title: string;
@@ -62,7 +63,17 @@ export function generateProductMeta(product: any, baseUrl = BASE_URL): PageSeoCo
       "availability": (product.stock > 0) ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
       "seller": {
         "@type": "Organization",
-        "name": "TRINAYAA ENTERPRISES"
+        "name": OFFICIAL_BRAND_INFO.tradeName,
+        "legalName": OFFICIAL_BRAND_INFO.legalName,
+        "taxID": OFFICIAL_BRAND_INFO.gstin,
+        "address": {
+          "@type": "PostalAddress",
+          "streetAddress": `${OFFICIAL_BRAND_INFO.address.building}, ${OFFICIAL_BRAND_INFO.address.street}, ${OFFICIAL_BRAND_INFO.address.landmark}, ${OFFICIAL_BRAND_INFO.address.locality}`,
+          "addressLocality": OFFICIAL_BRAND_INFO.address.city,
+          "addressRegion": OFFICIAL_BRAND_INFO.address.state,
+          "postalCode": OFFICIAL_BRAND_INFO.address.pinCode,
+          "addressCountry": "IN"
+        }
       }
     }
   };
