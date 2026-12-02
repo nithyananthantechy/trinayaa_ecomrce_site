@@ -18,11 +18,17 @@ setInterval(() => {
   }
 }, 60000);
 
+const MAX_RATE_LIMIT_ENTRIES = 10000;
+
 export function checkRateLimit(key: string, maxAttempts = 10, windowMs = 15 * 60 * 1000): { allowed: boolean; remaining: number } {
   const now = Date.now();
   const record = rateLimitStore.get(key);
 
   if (!record || record.resetAt <= now) {
+    if (!record && rateLimitStore.size >= MAX_RATE_LIMIT_ENTRIES) {
+      const oldestKey = rateLimitStore.keys().next().value;
+      if (oldestKey !== undefined) rateLimitStore.delete(oldestKey);
+    }
     rateLimitStore.set(key, { count: 1, resetAt: now + windowMs });
     return { allowed: true, remaining: maxAttempts - 1 };
   }

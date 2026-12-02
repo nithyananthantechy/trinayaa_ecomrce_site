@@ -251,7 +251,7 @@ function SiteHeader({
       <div className="utility-bar">
         <div className="utility-inner">
           <div className="utility-links">
-            <span><Leaf size={13} /> Pure Herbs</span><i />
+            <span>Pure Herbs</span><i />
             <span>Natural Seeds</span><i />
             <span>Raw Powders</span>
           </div>

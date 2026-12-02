@@ -14,6 +14,7 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
+import { sdk } from "./sdk";
 import { handleTelegramUpdate, initTelegramNotifications, startTelegramPolling } from "../telegram";
 import * as db from "../db";
 import path from "node:path";
@@ -35,6 +36,10 @@ function createRateLimiter(maxRequests: number, windowMs = 60000) {
     const record = rateLimitStore.get(key);
 
     if (!record || now > record.resetAt) {
+      if (!record && rateLimitStore.size >= 10000) {
+        const oldestKey = rateLimitStore.keys().next().value;
+        if (oldestKey !== undefined) rateLimitStore.delete(oldestKey);
+      }
       rateLimitStore.set(key, { count: 1, resetAt: now + windowMs });
       return next();
     }
@@ -49,14 +54,36 @@ function createRateLimiter(maxRequests: number, windowMs = 60000) {
   };
 }
 
+function isValidImageMagicBytes(buf: Buffer, ext: string): boolean {
+  if (buf.length < 12) return false;
+  if (ext === ".png") {
+    return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  }
+  if (ext === ".jpg" || ext === ".jpeg") {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (ext === ".webp") {
+    return buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP";
+  }
+  return false;
+}
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 async function startServer() {
   initTelegramNotifications();
   startTelegramPolling();
   const app = express();
   const server = createServer(app);
 
-  // Security: Disable express server banner
+  // Security: Disable express server banner & trust reverse proxy for accurate client IP rate limiting
   app.disable("x-powered-by");
+  app.set("trust proxy", 1);
 
   // Security: Standard HTTP protection headers
   app.use((req, res, next) => {
@@ -65,29 +92,39 @@ async function startServer() {
     res.setHeader("X-XSS-Protection", "1; mode=block");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'self'; object-src 'none'; base-uri 'self'");
     if (process.env.NODE_ENV === "production" || req.secure || req.headers["x-forwarded-proto"] === "https") {
       res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     }
     next();
   });
 
-  // Configure body parser with 50mb size limit for file uploads and JSON
-  app.use(express.json({ limit: "50mb" }));
-  app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  // Configure bounded body parser globally (2MB) — dedicated 15MB parser used only for /api/upload
+  app.use(express.json({ limit: "2mb" }));
+  app.use(express.urlencoded({ limit: "2mb", extended: true }));
 
-  // Serve static uploads
+  // Serve static uploads with strict non-executable headers and caching
   const uploadsDir = path.resolve(process.cwd(), "client", "public", "uploads");
   if (!fs.existsSync(uploadsDir)) {
     fs.mkdirSync(uploadsDir, { recursive: true });
   }
-  app.use("/uploads", express.static(uploadsDir));
+  app.use(
+    "/uploads",
+    express.static(uploadsDir, {
+      maxAge: "1d",
+      setHeaders: (res) => {
+        res.setHeader("Content-Security-Policy", "default-src 'none'");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+      },
+    })
+  );
 
   // Serve static images (including AI generated product images)
   const imagesDir = path.resolve(process.cwd(), "client", "public", "images");
   if (!fs.existsSync(imagesDir)) {
     fs.mkdirSync(imagesDir, { recursive: true });
   }
-  app.use("/images", express.static(imagesDir));
+  app.use("/images", express.static(imagesDir, { maxAge: "1d" }));
 
   // Health check endpoints (Liveness & Readiness probe)
   const healthCheckHandler = (_req: express.Request, res: express.Response) => {
@@ -107,38 +144,53 @@ async function startServer() {
     res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
   });
 
-  // Rate limiter instances for sensitive endpoints
+  // Rate limiter instances for sensitive endpoints & API flood protection
   const uploadLimiter = createRateLimiter(30, 60000); // 30 uploads/min
   const webhookLimiter = createRateLimiter(120, 60000); // 120 webhook calls/min
+  const apiLimiter = createRateLimiter(1200, 60000); // 1200 API requests/min per IP
+  const uploadJsonParser = express.json({ limit: "15mb" });
 
   // ==========================================
-  // IMAGE UPLOAD API WITH VALIDATION & RATE LIMITING
+  // IMAGE UPLOAD API WITH AUTH, MAGIC-BYTE VALIDATION & RATE LIMITING
   // ==========================================
-  app.post("/api/upload", uploadLimiter, (req, res) => {
+  app.post("/api/upload", uploadLimiter, uploadJsonParser, async (req, res) => {
     try {
+      const authedUser = await sdk.authenticateRequest(req).catch(() => null);
+      if (!authedUser) {
+        return res.status(401).json({ error: "Authentication required to upload files." });
+      }
+
       const { fileName, fileData, mimeType } = req.body;
-      if (!fileData) {
+      if (!fileData || typeof fileData !== "string") {
         return res.status(400).json({ error: "No file data provided." });
       }
 
-      // Allowed MIME types
+      // Allowed MIME types & extensions
       const allowedMimes = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
-      if (mimeType && !allowedMimes.includes(mimeType.toLowerCase())) {
+      if (mimeType && !allowedMimes.includes(String(mimeType).toLowerCase())) {
         return res.status(400).json({ error: "Invalid image format. Allowed: PNG, JPEG, WEBP." });
+      }
+
+      const rawExt = path.extname(String(fileName || "image.png")).toLowerCase() || ".png";
+      const allowedExts = [".png", ".jpg", ".jpeg", ".webp"];
+      if (!allowedExts.includes(rawExt)) {
+        return res.status(400).json({ error: "Invalid file extension. Allowed: .png, .jpg, .jpeg, .webp." });
       }
 
       // Convert base64 data to buffer
       const base64Data = fileData.replace(/^data:image\/\w+;base64,/, "");
       const buffer = Buffer.from(base64Data, "base64");
 
-      // Validate size (max 10MB)
+      // Validate size (max 10MB) & image magic bytes
       if (buffer.length > 10 * 1024 * 1024) {
         return res.status(400).json({ error: "Image file exceeds maximum allowed size (10 MB)." });
       }
+      if (!isValidImageMagicBytes(buffer, rawExt)) {
+        return res.status(400).json({ error: "Uploaded file content does not match a valid PNG, JPEG, or WEBP image." });
+      }
 
       // Generate sanitized unique filename
-      const ext = path.extname(fileName || "image.png").toLowerCase() || ".png";
-      const cleanName = `trn_${Date.now()}_${crypto.randomBytes(4).toString("hex")}${ext}`;
+      const cleanName = `trn_${Date.now()}_${crypto.randomBytes(4).toString("hex")}${rawExt}`;
       const filePath = path.join(uploadsDir, cleanName);
 
       fs.writeFileSync(filePath, buffer);
@@ -160,10 +212,11 @@ async function startServer() {
   // ==========================================
   app.post("/api/webhooks/telegram", webhookLimiter, async (req, res) => {
     try {
-      const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
-      if (secret && !secret.includes("placeholder") && !secret.includes("PLACEHOLDER")) {
-        const headerToken = req.headers["x-telegram-bot-api-secret-token"];
-        if (headerToken !== secret) {
+      const secret = process.env.TELEGRAM_WEBHOOK_SECRET || "";
+      const hasSecret = Boolean(secret && !secret.includes("placeholder") && !secret.includes("PLACEHOLDER"));
+      if (hasSecret || process.env.NODE_ENV === "production") {
+        const headerToken = String(req.headers["x-telegram-bot-api-secret-token"] || "");
+        if (!hasSecret || !headerToken || !timingSafeStringEqual(headerToken, secret)) {
           return res.status(401).json({ ok: false, error: "Unauthorized: Invalid webhook secret token" });
         }
       }
@@ -181,13 +234,17 @@ async function startServer() {
   app.post("/api/webhooks/razorpay", webhookLimiter, (req, res) => {
     try {
       const secret = process.env.RAZORPAY_WEBHOOK_SECRET || process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET || "placeholder_webhook_secret_value";
-      const signature = req.headers["x-razorpay-signature"] as string;
+      const signature = String(req.headers["x-razorpay-signature"] || "");
+      const hasSecret = Boolean(secret && !secret.includes("placeholder") && !secret.includes("PLACEHOLDER"));
 
-      // Verify webhook HMAC
-      if (secret && !secret.includes("placeholder") && !secret.includes("PLACEHOLDER") && signature) {
+      // Verify webhook HMAC (always required when secret is configured or in production)
+      if (hasSecret || process.env.NODE_ENV === "production") {
+        if (!hasSecret || !signature) {
+          return res.status(400).json({ error: "Missing webhook signature or secret configuration" });
+        }
         const bodyContent = (req as any).rawBody || JSON.stringify(req.body);
         const expected = crypto.createHmac("sha256", secret).update(bodyContent).digest("hex");
-        if (signature !== expected) {
+        if (!timingSafeStringEqual(signature, expected)) {
           return res.status(400).json({ error: "Invalid webhook signature" });
         }
       }
@@ -373,9 +430,10 @@ TRINAYAA provides authentic single-ingredient botanicals, traditional herbal pow
 
   registerOAuthRoutes(app);
 
-  // tRPC API
+  // tRPC API (with bounded rate limiting)
   app.use(
     "/api/trpc",
+    apiLimiter,
     createExpressMiddleware({
       router: appRouter,
       createContext,

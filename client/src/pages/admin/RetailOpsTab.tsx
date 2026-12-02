@@ -2,6 +2,14 @@ import React, { useState, useMemo } from "react";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import {
+  RETAIL_BRANCH_THEMES,
+  RETAIL_THEME_LIST,
+  getRetailTheme,
+  parseCustomRetailTheme,
+  pickNextRetailThemeKey,
+  type RetailThemeKey,
+} from "@shared/retailThemes";
+import {
   Store,
   Building,
   Plus,
@@ -33,6 +41,7 @@ import {
   Calendar,
   Coins,
   Receipt,
+  Sparkles,
 } from "lucide-react";
 
 type SubTab = "branches" | "stock" | "sales" | "adjustments" | "staff" | "finance";
@@ -196,6 +205,19 @@ export default function RetailOpsTab() {
   const [pinCode, setPinCode] = useState("638011");
   const [phone, setPhone] = useState("+91 ");
   const [email, setEmail] = useState("");
+  const [themeKey, setThemeKey] = useState<RetailThemeKey>("crimson_charcoal");
+  const [aiThemeSeed, setAiThemeSeed] = useState(0);
+
+  const generateUniqueThemeMutation = trpc.admin.retail.branches.generateUniqueTheme.useMutation({
+    onSuccess: (generated: any) => {
+      if (generated?.key) {
+        setThemeKey(generated.key);
+        setAiThemeSeed((s) => s + 1);
+        toast.success(`Generated unique palette: ${generated.label}`);
+      }
+    },
+    onError: (err: any) => toast.error(err.message || "Failed to generate unique palette"),
+  });
 
   const createBranchMutation = trpc.admin.retail.branches.create.useMutation({
     onSuccess: (data: any) => {
@@ -204,6 +226,7 @@ export default function RetailOpsTab() {
       setCode("");
       setName("");
       setAddress("");
+      setThemeKey("crimson_charcoal");
       refetchBranches();
     },
     onError: (err: any) => toast.error(err.message || "Failed to create branch"),
@@ -218,6 +241,7 @@ export default function RetailOpsTab() {
   const [editPinCode, setEditPinCode] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [editEmail, setEditEmail] = useState("");
+  const [editThemeKey, setEditThemeKey] = useState<RetailThemeKey>("classic_botanical");
   const [editIsActive, setEditIsActive] = useState(1);
 
   const openEditModal = (b: any) => {
@@ -229,6 +253,7 @@ export default function RetailOpsTab() {
     setEditPinCode(b.pinCode || "");
     setEditPhone(b.phone || "");
     setEditEmail(b.email || "");
+    setEditThemeKey(getRetailTheme(b.themeKey, b.code).key);
     setEditIsActive(b.isActive ? 1 : 0);
   };
 
@@ -350,7 +375,10 @@ export default function RetailOpsTab() {
           </button>
           <button
             type="button"
-            onClick={() => setIsBranchModalOpen(true)}
+            onClick={() => {
+              setThemeKey(pickNextRetailThemeKey(branches));
+              setIsBranchModalOpen(true);
+            }}
             className="px-4 py-2 rounded-lg bg-[#123D28] text-white text-xs font-bold hover:bg-[#1E5638] shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
           >
             <Plus size={15} /> Add Retail Branch
@@ -535,6 +563,25 @@ export default function RetailOpsTab() {
                           <span>Email: <span className="font-medium text-[#0F172A]">{b.email}</span></span>
                         </div>
                       )}
+                      {(() => {
+                        const branchTheme = getRetailTheme(b.themeKey, b.code);
+                        return (
+                          <div className="flex items-center justify-between pt-1.5">
+                            <span className="text-[11px] font-semibold text-[#64748B]">
+                              POS Theme: <span className="text-[#0F172A]">{branchTheme.label}</span>
+                            </span>
+                            <div className="flex items-center gap-1" title={branchTheme.swatches.join(" · ")}>
+                              {branchTheme.swatches.map((hex) => (
+                                <span
+                                  key={hex}
+                                  className="w-3.5 h-3.5 rounded-full border border-slate-300 shadow-2xs"
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -1495,7 +1542,7 @@ export default function RetailOpsTab() {
       {/* ======================================================== */}
       {isBranchModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl relative font-sans text-xs">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-6 shadow-2xl relative font-sans text-xs">
             <button
               onClick={() => setIsBranchModalOpen(false)}
               className="absolute right-4 top-4 text-[#94A3B8] hover:text-[#475569] p-1 cursor-pointer"
@@ -1524,6 +1571,7 @@ export default function RetailOpsTab() {
                   pinCode: pinCode.trim(),
                   phone: phone.trim(),
                   email: email.trim() || undefined,
+                  themeKey,
                 });
               }}
               className="space-y-3"
@@ -1622,6 +1670,102 @@ export default function RetailOpsTab() {
                 </div>
               </div>
 
+              {/* Retail Dashboard Colour Palette (Displayed during New Retail Branch Creation) */}
+              <div className="pt-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label className="block font-semibold text-[#0F172A]">
+                    Retail Dashboard Colour Palette
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => generateUniqueThemeMutation.mutate({ seedOffset: aiThemeSeed })}
+                    disabled={generateUniqueThemeMutation.isPending}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#123D28]/10 hover:bg-[#123D28] text-[#123D28] hover:text-white text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles size={11} />
+                    {generateUniqueThemeMutation.isPending ? "Generating..." : "AI Generate Unique Palette"}
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    ...RETAIL_THEME_LIST,
+                    ...(parseCustomRetailTheme(themeKey) ? [parseCustomRetailTheme(themeKey)!] : []),
+                  ].map((preset) => {
+                    const selected = themeKey === preset.key;
+                    return (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        onClick={() => setThemeKey(preset.key)}
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          selected
+                            ? "border-[#123D28] bg-[#FAF8F2] ring-2 ring-[#123D28]/20 shadow-xs"
+                            : "border-[#CBD5E1] bg-white hover:bg-[#F8FAFC]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <span className="font-bold text-[11px] text-[#0F172A] truncate">
+                            {preset.label}
+                          </span>
+                          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                            {preset.fontLabel}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {preset.swatches.map((hex) => (
+                            <div key={hex} className="flex flex-col items-center gap-0.5">
+                              <span
+                                className="w-5 h-5 rounded-full border border-slate-300 shadow-2xs"
+                                style={{ backgroundColor: hex }}
+                                title={hex}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Live Theme Preview Strip */}
+                {(() => {
+                  const activeTheme = getRetailTheme(themeKey);
+                  return (
+                    <div
+                      className="mt-2.5 rounded-xl border p-2.5 flex items-center justify-between gap-3"
+                      style={{
+                        backgroundColor: activeTheme.pageBg,
+                        borderColor: activeTheme.border,
+                        fontFamily: activeTheme.fontFamily,
+                      }}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="px-2 py-1 rounded-md text-[10px] font-bold text-white shrink-0"
+                          style={{ backgroundColor: activeTheme.headerBg, color: activeTheme.headerText }}
+                        >
+                          {code.trim().toUpperCase() || "NEW-POS"}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-bold truncate" style={{ color: activeTheme.dark }}>
+                            {activeTheme.label} Preview
+                          </div>
+                          <div className="text-[10px] font-mono truncate" style={{ color: activeTheme.muted }}>
+                            {activeTheme.swatches.join(" · ")}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className="px-2.5 py-1 rounded-md text-[10px] font-bold text-white shrink-0"
+                        style={{ backgroundColor: activeTheme.primary }}
+                      >
+                        POS Action
+                      </span>
+                    </div>
+                  );
+                })()}
+              </div>
+
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#F1F5F9]">
                 <button
                   type="button"
@@ -1682,6 +1826,7 @@ export default function RetailOpsTab() {
                   pinCode: editPinCode.trim(),
                   phone: editPhone.trim(),
                   email: editEmail.trim() || undefined,
+                  themeKey: editThemeKey,
                   isActive: editIsActive,
                 });
               }}
@@ -1787,6 +1932,41 @@ export default function RetailOpsTab() {
                     />
                     <span className="font-semibold text-slate-600">Inactive (Suspended)</span>
                   </label>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1 text-[#0F172A]">Retail Dashboard Colour Palette</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    ...RETAIL_THEME_LIST,
+                    ...(parseCustomRetailTheme(editThemeKey) ? [parseCustomRetailTheme(editThemeKey)!] : []),
+                  ].map((preset) => {
+                    const selected = editThemeKey === preset.key;
+                    return (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        onClick={() => setEditThemeKey(preset.key)}
+                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                          selected
+                            ? "border-[#123D28] bg-[#FAF8F2] ring-2 ring-[#123D28]/20"
+                            : "border-[#CBD5E1] bg-white hover:bg-[#F8FAFC]"
+                        }`}
+                      >
+                        <div className="font-bold text-[11px] text-[#0F172A] truncate mb-1">{preset.label}</div>
+                        <div className="flex items-center gap-1">
+                          {preset.swatches.map((hex) => (
+                            <span
+                              key={hex}
+                              className="w-4 h-4 rounded-full border border-slate-300"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

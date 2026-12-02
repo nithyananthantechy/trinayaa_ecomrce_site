@@ -20,8 +20,11 @@ import {
   Trash2,
   LifeBuoy,
   Bot,
+  Phone,
 } from "lucide-react";
 import ChatBotIcon from "./ChatBotIcon";
+import WhatsAppIcon from "./WhatsAppIcon";
+import QuickContactCtaIcon from "./QuickContactCtaIcon";
 
 interface ProductCard {
   id: string;
@@ -74,18 +77,45 @@ export default function CustomerAssistantBot() {
   // 5-second alternating visibility for the companion side note badge
   const [showSideNote, setShowSideNote] = useState(true);
   const [isSideNoteHovered, setIsSideNoteHovered] = useState(false);
+  const [isCtaNoteHovered, setIsCtaNoteHovered] = useState(false);
+  const [ctaOpen, setCtaOpen] = useState(false);
+  const ctaContainerRef = useRef<HTMLDivElement>(null);
+
+  const { data: socialLinks } = trpc.content.getSocialLinks.useQuery(undefined, {
+    staleTime: 60_000,
+  });
 
   useEffect(() => {
-    // Pause alternation while user is actively hovering over the side note
-    if (isSideNoteHovered) return;
+    // Pause alternation while user is actively hovering over either side note
+    if (isSideNoteHovered || isCtaNoteHovered) return;
 
     const timer = setInterval(() => {
       setShowSideNote((prev) => !prev);
     }, 5000);
 
     return () => clearInterval(timer);
-  }, [isSideNoteHovered]);
-  
+  }, [isSideNoteHovered, isCtaNoteHovered]);
+
+  useEffect(() => {
+    if (!ctaOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (ctaContainerRef.current && !ctaContainerRef.current.contains(event.target as Node)) {
+        setCtaOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setCtaOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [ctaOpen]);
+
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const lastMessageRef = useRef<HTMLDivElement>(null);
 
@@ -216,47 +246,168 @@ export default function CustomerAssistantBot() {
     return null;
   }
 
+  const contactPhone = socialLinks?.whatsappPhone || "+91 94422 18990";
+  const telHref = `tel:${contactPhone.replace(/[^0-9+]/g, "")}`;
+  const whatsappHref =
+    socialLinks?.whatsappUrl ||
+    `https://wa.me/${contactPhone.replace(/[^0-9]/g, "")}?text=${encodeURIComponent(
+      "Hello TRINAYAA, I would like to inquire about your botanical products."
+    )}`;
+
   return (
     <>
-      {/* Floating Trigger Button (Prominent circular FAB with brand emblem & live assistant status) */}
+      {/* Floating Trigger Stack (Direct Call / WhatsApp CTA above Herbal AI Chatbot FAB) */}
       {!isOpen && (
-        <div className="fixed bottom-6 right-6 z-[9999] flex items-center gap-3">
-          {/* Floating companion badge with 5s visible / 5s hidden alternating cycle */}
-          <button
-            onClick={() => setIsOpen(true)}
-            onMouseEnter={() => setIsSideNoteHovered(true)}
-            onMouseLeave={() => setIsSideNoteHovered(false)}
-            className={`hidden sm:flex items-center gap-2.5 rounded-full border border-[#d4a373]/30 bg-white/95 px-4 py-2.5 shadow-lg backdrop-blur hover:bg-white hover:shadow-xl transition-all duration-700 ease-in-out group cursor-pointer ${
-              showSideNote || isSideNoteHovered
-                ? "opacity-100 translate-x-0 scale-100 pointer-events-auto"
-                : "opacity-0 translate-x-6 scale-95 pointer-events-none"
-            }`}
-          >
-            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-100/80 text-emerald-800 ring-1 ring-emerald-300/40">
-              <ChatBotIcon className="h-4.5 w-4.5 text-emerald-800" />
-            </div>
-            <div className="flex flex-col text-left">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">100% Verified Herbal AI</span>
-              <span className="font-serif text-xs font-semibold text-[#1b4332] group-hover:text-emerald-700">Need Botanical or Order Help?</span>
-            </div>
-          </button>
+        <div className="fixed bottom-6 right-6 z-[9999] flex flex-col items-end gap-3">
+          {/* Quick Contact CTA (Direct Call + WhatsApp) */}
+          <div ref={ctaContainerRef} className="relative flex items-center gap-3">
+            {/* Floating companion badge with 5s visible / 5s hidden alternating cycle */}
+            {!ctaOpen && (
+              <button
+                type="button"
+                onClick={() => setCtaOpen(true)}
+                onMouseEnter={() => setIsCtaNoteHovered(true)}
+                onMouseLeave={() => setIsCtaNoteHovered(false)}
+                className={`hidden sm:flex items-center gap-2.5 rounded-full border border-[#d4a373]/30 bg-white/95 px-4 py-2.5 shadow-lg backdrop-blur hover:bg-white hover:shadow-xl transition-all duration-700 ease-in-out group cursor-pointer ${
+                  showSideNote || isCtaNoteHovered
+                    ? "opacity-100 translate-x-0 scale-100 pointer-events-auto"
+                    : "opacity-0 translate-x-6 scale-95 pointer-events-none"
+                }`}
+              >
+                <div className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-100/80 text-emerald-800 ring-1 ring-emerald-300/40">
+                  <QuickContactCtaIcon size={18} className="text-emerald-800" />
+                </div>
+                <div className="flex flex-col text-left">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">
+                    Direct Support
+                  </span>
+                  <span className="font-serif text-xs font-semibold text-[#1b4332] group-hover:text-emerald-700">
+                    Call or WhatsApp Us?
+                  </span>
+                </div>
+              </button>
+            )}
 
-          {/* Luxury Circular E-Commerce FAB */}
-          <button
-            onClick={() => setIsOpen(true)}
-            className="group relative flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#0e3820] via-[#1b4332] to-[#2d6a4f] text-white shadow-[0_10px_35px_rgba(27,67,50,0.5)] ring-2 ring-[#d4a373] transition-all duration-300 hover:scale-110 hover:shadow-[0_15px_45px_rgba(27,67,50,0.7)] hover:ring-[#e5b98b] active:scale-95 cursor-pointer select-none"
-            aria-label="Open TRINAYAA Botanical & Order Assistant"
-            title="Chat with TRINAYAA Botanical & Order Assistant"
-          >
-            {/* Live pulsing green dot */}
-            <span className="absolute -top-1 -right-1 flex h-4 w-4 pointer-events-none">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-80"></span>
-              <span className="relative inline-flex h-4 w-4 rounded-full border-2 border-white bg-emerald-500 shadow-sm"></span>
-            </span>
+            {ctaOpen && (
+              <div
+                role="dialog"
+                aria-label="Direct Call and WhatsApp options"
+                className="absolute right-16 bottom-0 w-64 rounded-2xl border border-[#d4a373]/40 bg-white/95 p-3 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-right-3 duration-200"
+              >
+                <div className="mb-2 flex items-center justify-between border-b border-stone-100 pb-1.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#1b4332]">
+                    Instant Support
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCtaOpen(false)}
+                    className="rounded-full p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700 cursor-pointer"
+                    aria-label="Close contact options"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
 
-            {/* Symmetrically Centralized High-Visibility AI Support Bot Icon */}
-            <ChatBotIcon className="h-[34px] w-[34px] text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.4)] transition-transform duration-300 group-hover:scale-110" />
-          </button>
+                <div className="flex flex-col gap-2">
+                  <a
+                    href={telHref}
+                    onClick={() => setCtaOpen(false)}
+                    className="flex items-center gap-3 rounded-xl border border-emerald-900/10 bg-[#faf7f2] px-3 py-2.5 text-left transition-all hover:border-[#1b4332]/30 hover:bg-emerald-50"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1b4332] text-white shadow-sm">
+                      <Phone className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#1b4332]">Direct Call</p>
+                      <p className="truncate text-[11px] font-medium text-stone-600">{contactPhone}</p>
+                    </div>
+                  </a>
+
+                  <a
+                    href={whatsappHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setCtaOpen(false)}
+                    className="flex items-center gap-3 rounded-xl border border-emerald-500/20 bg-emerald-50/70 px-3 py-2.5 text-left transition-all hover:border-emerald-500/50 hover:bg-emerald-100/70"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#25D366] text-white shadow-sm">
+                      <WhatsAppIcon size={18} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-emerald-950">WhatsApp Chat</p>
+                      <p className="truncate text-[11px] font-medium text-emerald-800/80">
+                        Instant order &amp; product help
+                      </p>
+                    </div>
+                  </a>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setCtaOpen((prev) => !prev)}
+              aria-expanded={ctaOpen}
+              aria-label="Direct Call and WhatsApp options"
+              title="Call or WhatsApp TRINAYAA"
+              className="group relative flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#1b4332] via-[#22543d] to-[#2d6a4f] text-[#fff8ee] shadow-[0_10px_30px_rgba(27,67,50,0.4)] ring-2 ring-[#d4a373] transition-all duration-300 hover:scale-110 hover:shadow-[0_14px_40px_rgba(27,67,50,0.6)] hover:ring-[#e5b98b] active:scale-95 cursor-pointer select-none"
+            >
+              {ctaOpen ? (
+                <X className="h-6 w-6 text-white transition-transform duration-200" />
+              ) : (
+                <QuickContactCtaIcon
+                  size={32}
+                  className="text-[#fff8ee] drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] transition-transform duration-300 group-hover:scale-105"
+                />
+              )}
+            </button>
+          </div>
+
+          {/* Herbal AI Chatbot Trigger Row */}
+          <div className="flex items-center gap-3">
+            {/* Floating companion badge with 5s visible / 5s hidden alternating cycle */}
+            <button
+              onClick={() => {
+                setCtaOpen(false);
+                setIsOpen(true);
+              }}
+              onMouseEnter={() => setIsSideNoteHovered(true)}
+              onMouseLeave={() => setIsSideNoteHovered(false)}
+              className={`hidden sm:flex items-center gap-2.5 rounded-full border border-[#d4a373]/30 bg-white/95 px-4 py-2.5 shadow-lg backdrop-blur hover:bg-white hover:shadow-xl transition-all duration-700 ease-in-out group cursor-pointer ${
+                showSideNote || isSideNoteHovered
+                  ? "opacity-100 translate-x-0 scale-100 pointer-events-auto"
+                  : "opacity-0 translate-x-6 scale-95 pointer-events-none"
+              }`}
+            >
+              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-100/80 text-emerald-800 ring-1 ring-emerald-300/40">
+                <ChatBotIcon className="h-4.5 w-4.5 text-emerald-800" />
+              </div>
+              <div className="flex flex-col text-left">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">100% Verified Herbal AI</span>
+                <span className="font-serif text-xs font-semibold text-[#1b4332] group-hover:text-emerald-700">Need Botanical or Order Help?</span>
+              </div>
+            </button>
+
+            {/* Luxury Circular E-Commerce FAB */}
+            <button
+              onClick={() => {
+                setCtaOpen(false);
+                setIsOpen(true);
+              }}
+              className="group relative flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#0e3820] via-[#1b4332] to-[#2d6a4f] text-white shadow-[0_10px_35px_rgba(27,67,50,0.5)] ring-2 ring-[#d4a373] transition-all duration-300 hover:scale-110 hover:shadow-[0_15px_45px_rgba(27,67,50,0.7)] hover:ring-[#e5b98b] active:scale-95 cursor-pointer select-none"
+              aria-label="Open TRINAYAA Botanical & Order Assistant"
+              title="Chat with TRINAYAA Botanical & Order Assistant"
+            >
+              {/* Live pulsing green dot */}
+              <span className="absolute -top-1 -right-1 flex h-4 w-4 pointer-events-none">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-80"></span>
+                <span className="relative inline-flex h-4 w-4 rounded-full border-2 border-white bg-emerald-500 shadow-sm"></span>
+              </span>
+
+              {/* Symmetrically Centralized High-Visibility AI Support Bot Icon */}
+              <ChatBotIcon className="h-[34px] w-[34px] text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.4)] transition-transform duration-300 group-hover:scale-110" />
+            </button>
+          </div>
         </div>
       )}
 

@@ -37,16 +37,23 @@ import {
   Wallet,
   Truck,
   Receipt,
-  Coins
+  Coins,
+  Home,
+  BookOpen,
+  ArrowLeft,
 } from "lucide-react";
 import { COOKIE_NAME } from "@shared/const";
+import { getRetailTheme } from "@shared/retailThemes";
 import RetailLogin from "./RetailLogin";
+import RetailDirectoryModule from "./RetailDirectoryModule";
+import RetailPayablesModule from "./RetailPayablesModule";
+import RetailPinDeliveryModule from "./RetailPinDeliveryModule";
 
-type RetailNavTab = "billing" | "stock" | "history" | "dashboard" | "finance" | "shipments" | "account";
+type RetailNavTab = "home" | "billing" | "pin_billing" | "stock" | "history" | "dashboard" | "finance" | "shipments" | "directory" | "payables" | "account";
 
 export default function RetailPortal() {
   const [, setLocation] = useLocation();
-  const [activeTab, setActiveTab] = useState<RetailNavTab>("billing");
+  const [activeTab, setActiveTab] = useState<RetailNavTab>("home");
 
   // Authentication query
   const { data: currentUser, isLoading: userLoading, refetch: refetchUser } = trpc.auth.me.useQuery();
@@ -94,6 +101,8 @@ export default function RetailPortal() {
   const [customerName, setCustomerName] = useState("Walk-in Customer");
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
+  const [customerSaleType, setCustomerSaleType] = useState<"ON_STORE" | "CREDIT">("ON_STORE");
+  const [creditPaymentDate, setCreditPaymentDate] = useState("");
   const [discountAmount, setDiscountAmount] = useState<number>(0);
   const [discountReason, setDiscountReason] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"CASH" | "UPI" | "CARD">("CASH");
@@ -108,6 +117,7 @@ export default function RetailPortal() {
   );
 
   // Complete Sale Mutation
+  const utils = trpc.useUtils();
   const createSaleMutation = trpc.retail.createSale.useMutation({
     onSuccess: (sale) => {
       toast.success(`Sale completed successfully! Invoice #${sale.invoice_number}`);
@@ -119,12 +129,16 @@ export default function RetailPortal() {
       setCustomerName("Walk-in Customer");
       setCustomerPhone("");
       setCustomerEmail("");
+      setCustomerSaleType("ON_STORE");
+      setCreditPaymentDate("");
       setDiscountAmount(0);
       setDiscountReason("");
       setSaleNotes("");
       setProductSearch("");
       refetchMetrics();
       refetchStock();
+      utils.retail.payables.overview.invalidate();
+      utils.admin.retail.payables.overview.invalidate();
     },
     onError: (err) => {
       toast.error(err.message || "Failed to complete retail sale");
@@ -203,6 +217,17 @@ export default function RetailPortal() {
       toast.error("Please add at least one item to the cart");
       return;
     }
+    if (customerSaleType === "CREDIT" && !creditPaymentDate) {
+      toast.error("Please select the Date of Payment for credit sale");
+      return;
+    }
+
+    const billingModeNote =
+      customerSaleType === "CREDIT"
+        ? `Credit Sale (Date of Payment: ${creditPaymentDate})`
+        : "On Store";
+    const combinedNotes = [billingModeNote, saleNotes.trim()].filter(Boolean).join(" | ");
+
     createSaleMutation.mutate({
       customerName: customerName.trim() || "Walk-in Customer",
       customerPhone: customerPhone.trim() || undefined,
@@ -210,7 +235,9 @@ export default function RetailPortal() {
       discountAmount: Number(discountAmount) || 0,
       discountReason: discountReason.trim() || undefined,
       paymentMethod,
-      notes: saleNotes.trim() || undefined,
+      saleType: customerSaleType,
+      creditDueDate: customerSaleType === "CREDIT" ? creditPaymentDate : undefined,
+      notes: combinedNotes || undefined,
       items: cart.map((item) => ({
         productId: item.productId,
         sku: item.sku,
@@ -382,40 +409,126 @@ export default function RetailPortal() {
     return <RetailLogin />;
   }
 
+  const branchTheme = getRetailTheme(myBranch?.themeKey, myBranch?.code);
+  const isCustomTheme = branchTheme.key !== "classic_botanical";
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans">
+    <div
+      data-retail-theme={branchTheme.key}
+      className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans"
+      style={
+        isCustomTheme
+          ? {
+              fontFamily: branchTheme.fontFamily,
+              backgroundColor: branchTheme.pageBg,
+              color: branchTheme.dark,
+            }
+          : undefined
+      }
+    >
+      {isCustomTheme && (
+        <style>{`
+          [data-retail-theme="${branchTheme.key}"] .bg-\\[\\#123D28\\] { background-color: ${branchTheme.primary} !important; }
+          [data-retail-theme="${branchTheme.key}"] .hover\\:bg-\\[\\#1E5638\\]:hover { background-color: ${branchTheme.primaryHover} !important; }
+          [data-retail-theme="${branchTheme.key}"] .text-\\[\\#123D28\\] { color: ${branchTheme.dark} !important; }
+          [data-retail-theme="${branchTheme.key}"] .hover\\:text-\\[\\#123D28\\]:hover { color: ${branchTheme.primary} !important; }
+          [data-retail-theme="${branchTheme.key}"] .border-\\[\\#123D28\\] { border-color: ${branchTheme.primary} !important; }
+          [data-retail-theme="${branchTheme.key}"] .focus\\:border-\\[\\#123D28\\]:focus { border-color: ${branchTheme.primary} !important; }
+          [data-retail-theme="${branchTheme.key}"] .bg-\\[\\#FAF8F2\\] { background-color: ${branchTheme.surface} !important; }
+          [data-retail-theme="${branchTheme.key}"] .bg-\\[\\#F8FAFC\\] { background-color: ${branchTheme.pageBg} !important; }
+          [data-retail-theme="${branchTheme.key}"] .text-\\[\\#64748B\\] { color: ${branchTheme.muted} !important; }
+          [data-retail-theme="${branchTheme.key}"] .from-\\[\\#123D28\\] {
+            background-image: linear-gradient(to right, ${branchTheme.headerBg}, ${branchTheme.primary}) !important;
+          }
+          [data-retail-theme="${branchTheme.key}"] header.retail-portal-header {
+            background-color: ${branchTheme.headerBg} !important;
+            color: ${branchTheme.headerText} !important;
+          }
+        `}</style>
+      )}
       {/* Top Application Bar */}
-      <header className="bg-[#123D28] text-[#FBF8F0] px-4 py-3 sticky top-0 z-40 shadow-sm">
+      <header
+        className="retail-portal-header bg-[#123D28] text-[#FBF8F0] px-4 sm:px-6 py-3 sticky top-0 z-40 shadow-sm"
+        style={isCustomTheme ? { backgroundColor: branchTheme.headerBg, color: branchTheme.headerText } : undefined}
+      >
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#FBF8F0] p-1 flex items-center justify-center shadow-xs shrink-0">
-              <img src="/images/brand/emblem_crisp.png" alt="TRINAYAA" className="w-full h-full object-contain" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-serif font-bold text-base tracking-tight text-[#FBF8F0]">
-                  TRINAYAA RETAIL POS
-                </span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-800 text-emerald-100 border border-emerald-700">
-                  {myBranch?.code || "ERODE-HQ"}
-                </span>
+            {activeTab !== "home" && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("home")}
+                title="Exit Module & Return to Home"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white text-xs font-bold border border-white/30 transition-colors cursor-pointer shrink-0"
+              >
+                <ArrowLeft size={14} />
+                <span>Exit</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("home")}
+              className="flex items-center gap-3 text-left cursor-pointer focus:outline-none"
+              title="Go to Retail Home"
+            >
+              <div className="w-9 h-9 rounded-lg bg-[#FBF8F0] p-1 flex items-center justify-center shadow-xs shrink-0">
+                <img src="/images/brand/emblem_crisp.png" alt="TRINAYAA" className="w-full h-full object-contain" />
               </div>
-              <p className="text-[11px] text-emerald-200/90 flex items-center gap-1">
-                <MapPin size={11} /> {myBranch?.name || "TRINAYAA Erode Flagship Branch"}
-              </p>
-            </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-serif font-bold text-base tracking-tight text-[#FBF8F0]">
+                    TRINAYAA RETAIL POS
+                  </span>
+                  <span
+                    className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-800 text-emerald-100 border border-emerald-700"
+                    style={
+                      isCustomTheme
+                        ? {
+                            backgroundColor: branchTheme.badgeBg,
+                            color: branchTheme.badgeText,
+                            borderColor: branchTheme.secondary,
+                          }
+                        : undefined
+                    }
+                  >
+                    {myBranch?.code || "ERODE-HQ"}
+                  </span>
+                </div>
+                <p
+                  className="text-[11px] text-emerald-200/90 flex items-center gap-1"
+                  style={isCustomTheme ? { color: branchTheme.secondary } : undefined}
+                >
+                  <MapPin size={11} /> {myBranch?.name || "TRINAYAA Erode Flagship Branch"}
+                </p>
+              </div>
+            </button>
           </div>
 
           <div className="flex items-center gap-3">
+
             <div className="hidden sm:flex flex-col items-end text-right">
               <span className="text-xs font-bold text-[#FBF8F0]">{currentUser.name}</span>
-              <span className="text-[10px] text-emerald-300 capitalize">{role.toLowerCase().replace(/_/g, " ")}</span>
+              <span
+                className="text-[10px] text-emerald-300 capitalize"
+                style={isCustomTheme ? { color: branchTheme.secondary } : undefined}
+              >
+                {role.toLowerCase().replace(/_/g, " ")}
+              </span>
             </div>
 
             <button
               onClick={() => logoutMutation.mutate()}
               title="Sign Out"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-900/80 hover:bg-emerald-900 text-emerald-100 hover:text-white text-xs font-semibold border border-emerald-700/60 transition-colors cursor-pointer"
+              style={
+                isCustomTheme
+                  ? {
+                      backgroundColor: branchTheme.primary,
+                      color: "#FFFFFF",
+                      borderColor: branchTheme.secondary,
+                    }
+                  : undefined
+              }
             >
               <LogOut size={14} />
               <span className="hidden sm:inline">Sign Out</span>
@@ -424,118 +537,276 @@ export default function RetailPortal() {
         </div>
       </header>
 
-      {/* Navigation Sub-header */}
-      <nav className="bg-white border-b border-[#E2E8F0] px-4 sticky top-[57px] z-30 shadow-2xs">
-        <div className="max-w-7xl mx-auto flex items-center gap-1 overflow-x-auto py-1">
-          <button
-            onClick={() => setActiveTab("billing")}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-bold transition-all shrink-0 cursor-pointer ${
-              activeTab === "billing"
-                ? "bg-[#123D28] text-white shadow-xs"
-                : "text-[#64748B] hover:text-[#123D28] hover:bg-[#F1F5F9]"
-            }`}
-          >
-            <ShoppingCart size={15} />
-            <span>New Sale / Billing</span>
-            {cart.length > 0 && (
-              <span className="ml-1 w-4 h-4 rounded-full bg-[#AE6A2B] text-white text-[10px] flex items-center justify-center font-bold">
-                {cart.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveTab("stock");
-              refetchStock();
-            }}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-bold transition-all shrink-0 cursor-pointer ${
-              activeTab === "stock"
-                ? "bg-[#123D28] text-white shadow-xs"
-                : "text-[#64748B] hover:text-[#123D28] hover:bg-[#F1F5F9]"
-            }`}
-          >
-            <Package size={15} />
-            <span>Branch Stock</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveTab("history");
-              refetchHistory();
-            }}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-bold transition-all shrink-0 cursor-pointer ${
-              activeTab === "history"
-                ? "bg-[#123D28] text-white shadow-xs"
-                : "text-[#64748B] hover:text-[#123D28] hover:bg-[#F1F5F9]"
-            }`}
-          >
-            <History size={15} />
-            <span>Sales History</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveTab("dashboard");
-              refetchMetrics();
-            }}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-bold transition-all shrink-0 cursor-pointer ${
-              activeTab === "dashboard"
-                ? "bg-[#123D28] text-white shadow-xs"
-                : "text-[#64748B] hover:text-[#123D28] hover:bg-[#F1F5F9]"
-            }`}
-          >
-            <Layers size={15} />
-            <span>Retail Dashboard</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveTab("finance");
-              refetchFinance();
-              refetchExpenseList();
-            }}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-bold transition-all shrink-0 cursor-pointer ${
-              activeTab === "finance"
-                ? "bg-[#123D28] text-white shadow-xs"
-                : "text-[#64748B] hover:text-[#123D28] hover:bg-[#F1F5F9]"
-            }`}
-          >
-            <Wallet size={15} />
-            <span>Finance &amp; Cash Flow</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveTab("shipments");
-              refetchShipments();
-            }}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-bold transition-all shrink-0 cursor-pointer ${
-              activeTab === "shipments"
-                ? "bg-[#123D28] text-white shadow-xs"
-                : "text-[#64748B] hover:text-[#123D28] hover:bg-[#F1F5F9]"
-            }`}
-          >
-            <Truck size={15} />
-            <span>Product Shipments</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("account")}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-bold transition-all shrink-0 cursor-pointer ${
-              activeTab === "account"
-                ? "bg-[#123D28] text-white shadow-xs"
-                : "text-[#64748B] hover:text-[#123D28] hover:bg-[#F1F5F9]"
-            }`}
-          >
-            <User size={15} />
-            <span>My Account</span>
-          </button>
-        </div>
-      </nav>
-
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+        {/* ======================================================== */}
+        {/* TAB 0: RETAIL HOME MODULE LAUNCHER                        */}
+        {/* ======================================================== */}
+        {activeTab === "home" && (
+          <div className="space-y-6">
+            {/* Branch Hero Banner */}
+            <div className="rounded-2xl bg-gradient-to-r from-[#123D28] to-[#1E5638] text-white p-5 sm:p-6 shadow-sm border border-[#123D28]/20 flex flex-col md:flex-row md:items-center md:justify-between gap-5">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/15 text-white border border-white/25">
+                    {myBranch?.code || "ERODE-HQ"}
+                  </span>
+                  <span className="text-[11px] font-medium text-white/80">
+                    Retail Operations Hub
+                  </span>
+                </div>
+                <h1 className="font-serif text-xl sm:text-2xl font-bold tracking-tight text-white">
+                  Welcome, {currentUser.name}
+                </h1>
+                <p className="text-xs text-white/80 max-w-2xl">
+                  {myBranch?.name || "TRINAYAA Erode Flagship Branch"} — Select any retail module below to manage billing, branch inventory, sales history, cash flow, or shipments.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <div className="rounded-xl bg-white/10 border border-white/20 px-4 py-2.5 text-left min-w-[130px]">
+                  <p className="text-[10px] uppercase tracking-wider text-white/75 font-semibold">Today&apos;s Revenue</p>
+                  <p className="text-lg font-bold text-white leading-tight mt-0.5">
+                    ₹{Number(metrics?.todayRevenue || 0).toLocaleString("en-IN")}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-white/10 border border-white/20 px-4 py-2.5 text-left min-w-[115px]">
+                  <p className="text-[10px] uppercase tracking-wider text-white/75 font-semibold">Today&apos;s Bills</p>
+                  <p className="text-lg font-bold text-white leading-tight mt-0.5">{metrics?.todayCount ?? 0}</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Row 1: Core Counter Operations (3 equal full-width cards) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between px-0.5">
+                <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+                  Counter &amp; Inventory Operations
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {[
+                  {
+                    id: "billing" as RetailNavTab,
+                    title: "In-Store / Order",
+                    subtitle: "POS Checkout & Instant Invoice",
+                    description: "Add botanical products to cart, apply discounts, select On Store or Credit, and print bills.",
+                    icon: ShoppingCart,
+                    badge: cart.length > 0 ? `${cart.length} in cart` : "Ready",
+                    action: () => setActiveTab("billing"),
+                  },
+                  {
+                    id: "stock" as RetailNavTab,
+                    title: "Branch Stock",
+                    subtitle: "Inventory & Adjustments",
+                    description: "Check live branch stock quantities, low-stock alerts, and submit restock adjustment requests.",
+                    icon: Package,
+                    badge: "Live Stock",
+                    action: () => {
+                      setActiveTab("stock");
+                      refetchStock();
+                    },
+                  },
+                  {
+                    id: "pin_billing" as RetailNavTab,
+                    title: "Pin-to-Pin Delivery",
+                    subtitle: "PIN Distance + Nearest Branch",
+                    description: "Calculate delivery fee by Customer PIN to Store PIN (km) + product rate & assign nearest branch.",
+                    icon: MapPin,
+                    badge: "Distance POS",
+                    action: () => setActiveTab("pin_billing"),
+                  },
+                  {
+                    id: "directory" as RetailNavTab,
+                    title: "Directory",
+                    subtitle: "Contacts & Store Docs",
+                    description: "Manage Client, Manager, Shop Owner, Lineman, Medical & Fire Station numbers plus Store Agreement Docs.",
+                    icon: BookOpen,
+                    badge: "2 Tabs",
+                    action: () => setActiveTab("directory"),
+                  },
+                ].map((mod) => {
+                  const IconComp = mod.icon;
+                  return (
+                    <button
+                      key={mod.id}
+                      type="button"
+                      onClick={mod.action}
+                      className="group h-full bg-white border border-[#E2E8F0] hover:border-[#123D28] rounded-2xl p-5 text-left shadow-2xs hover:shadow-md transition-all flex flex-col justify-between cursor-pointer"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2 mb-3.5">
+                          <div className="w-11 h-11 rounded-xl bg-[#FAF8F2] border border-[#E2E8F0] flex items-center justify-center text-[#123D28] group-hover:bg-[#123D28] group-hover:text-white transition-colors">
+                            <IconComp size={20} />
+                          </div>
+                          <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#FAF8F2] text-[#123D28] border border-[#E2E8F0]">
+                            {mod.badge}
+                          </span>
+                        </div>
+
+                        <h3 className="font-serif font-bold text-base text-[#123D28] mb-0.5">
+                          {mod.title}
+                        </h3>
+                        <p className="text-[11px] font-semibold text-[#64748B] mb-2">
+                          {mod.subtitle}
+                        </p>
+                        <p className="text-xs text-[#64748B] leading-relaxed">
+                          {mod.description}
+                        </p>
+                      </div>
+
+                      <div className="mt-4 pt-3 border-t border-[#F1F5F9] flex items-center justify-between text-xs font-bold text-[#123D28]">
+                        <span>Open Module</span>
+                        <ArrowRight
+                          size={15}
+                          className="transition-transform duration-200 group-hover:translate-x-1"
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Row 2: Management, Finance & Account (4 equal full-width cards) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between px-0.5">
+                <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+                  Analytics, Finance &amp; Account
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {[
+                  {
+                    id: "history" as RetailNavTab,
+                    title: "Sales History",
+                    subtitle: "Invoices & Reprints",
+                    description: "Search past retail bills, inspect payment modes, and reprint customer invoices.",
+                    icon: History,
+                    badge: "Records",
+                    action: () => {
+                      setActiveTab("history");
+                      refetchHistory();
+                    },
+                  },
+                  {
+                    id: "dashboard" as RetailNavTab,
+                    title: "Retail Dashboard",
+                    subtitle: "Branch KPIs & Analytics",
+                    description: "View branch performance metrics, daily revenue totals, and top-selling items.",
+                    icon: Layers,
+                    badge: "Overview",
+                    action: () => {
+                      setActiveTab("dashboard");
+                      refetchMetrics();
+                    },
+                  },
+                  {
+                    id: "finance" as RetailNavTab,
+                    title: "Finance & Cash Flow",
+                    subtitle: "Cash Drawer & Expenses",
+                    description: "Track daily branch collections, record store expenses, and reconcile cash flow.",
+                    icon: Wallet,
+                    badge: "Accounts",
+                    action: () => {
+                      setActiveTab("finance");
+                      refetchFinance();
+                      refetchExpenseList();
+                    },
+                  },
+                  {
+                    id: "shipments" as RetailNavTab,
+                    title: "Product Shipments",
+                    subtitle: "Dispatches & Transfers",
+                    description: "Monitor incoming HQ stock dispatches and verify branch shipment deliveries.",
+                    icon: Truck,
+                    badge: "Logistics",
+                    action: () => {
+                      setActiveTab("shipments");
+                      refetchShipments();
+                    },
+                  },
+                  {
+                    id: "payables" as RetailNavTab,
+                    title: "Payables",
+                    subtitle: "Bills & Credit Receivables",
+                    description: "Update branch vendor bills for Admin due-day payment and track Retail Cart Credit receivables.",
+                    icon: Receipt,
+                    badge: "Due Ledger",
+                    action: () => setActiveTab("payables"),
+                  },
+                  {
+                    id: "account" as RetailNavTab,
+                    title: "My Account",
+                    subtitle: "Profile & Security",
+                    description: "View assigned branch credentials, role details, and update your staff password.",
+                    icon: User,
+                    badge: "Staff",
+                    action: () => setActiveTab("account"),
+                  },
+                ].map((mod) => {
+                  const IconComp = mod.icon;
+                  return (
+                    <button
+                      key={mod.id}
+                      type="button"
+                      onClick={mod.action}
+                      className="group h-full bg-white border border-[#E2E8F0] hover:border-[#123D28] rounded-2xl p-5 text-left shadow-2xs hover:shadow-md transition-all flex flex-col justify-between cursor-pointer"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2 mb-3.5">
+                          <div className="w-11 h-11 rounded-xl bg-[#FAF8F2] border border-[#E2E8F0] flex items-center justify-center text-[#123D28] group-hover:bg-[#123D28] group-hover:text-white transition-colors">
+                            <IconComp size={20} />
+                          </div>
+                          <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#FAF8F2] text-[#123D28] border border-[#E2E8F0]">
+                            {mod.badge}
+                          </span>
+                        </div>
+
+                        <h3 className="font-serif font-bold text-base text-[#123D28] mb-0.5">
+                          {mod.title}
+                        </h3>
+                        <p className="text-[11px] font-semibold text-[#64748B] mb-2">
+                          {mod.subtitle}
+                        </p>
+                        <p className="text-xs text-[#64748B] leading-relaxed">
+                          {mod.description}
+                        </p>
+                      </div>
+
+                      <div className="mt-4 pt-3 border-t border-[#F1F5F9] flex items-center justify-between text-xs font-bold text-[#123D28]">
+                        <span>Open Module</span>
+                        <ArrowRight
+                          size={15}
+                          className="transition-transform duration-200 group-hover:translate-x-1"
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ======================================================== */}
+        {/* TAB: RETAIL DIRECTORY (CONTACTS & STORE DOCS)            */}
+        {/* ======================================================== */}
+        {activeTab === "directory" && (
+          <RetailDirectoryModule branchCode={myBranch?.code} />
+        )}
+
+        {activeTab === "payables" && <RetailPayablesModule />}
+
+        {activeTab === "pin_billing" && (
+          <RetailPinDeliveryModule
+            onSaleCompleted={(sale) => {
+              setSelectedInvoice(sale);
+              setIsInvoiceModalOpen(true);
+            }}
+          />
+        )}
+
         {/* ======================================================== */}
         {/* TAB 1: POS BILLING & NEW SALE                             */}
         {/* ======================================================== */}
@@ -828,6 +1099,52 @@ export default function RetailPortal() {
                           className="w-full p-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg focus:bg-white focus:outline-none focus:border-[#123D28]"
                         />
                       </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-[#64748B] block mb-1">Purchase Type (Choose One)</label>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCustomerSaleType("ON_STORE");
+                              setCreditPaymentDate("");
+                            }}
+                            aria-pressed={customerSaleType === "ON_STORE"}
+                            className={`py-2 px-2 rounded-lg font-bold text-xs border transition-all cursor-pointer ${
+                              customerSaleType === "ON_STORE"
+                                ? "bg-[#123D28] text-white border-[#123D28] shadow-xs"
+                                : "bg-[#F8FAFC] text-[#475569] border-[#CBD5E1] hover:bg-[#F1F5F9]"
+                            }`}
+                          >
+                            On Store
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCustomerSaleType("CREDIT")}
+                            aria-pressed={customerSaleType === "CREDIT"}
+                            className={`py-2 px-2 rounded-lg font-bold text-xs border transition-all cursor-pointer ${
+                              customerSaleType === "CREDIT"
+                                ? "bg-[#123D28] text-white border-[#123D28] shadow-xs"
+                                : "bg-[#F8FAFC] text-[#475569] border-[#CBD5E1] hover:bg-[#F1F5F9]"
+                            }`}
+                          >
+                            Credit
+                          </button>
+                        </div>
+                        <p className="text-[10px] font-mono font-semibold text-[#64748B] mt-1">
+                          Bill Series: {customerSaleType === "CREDIT" ? "CR-SGA-XXXX" : "C-SGA-XXXX"}
+                        </p>
+                      </div>
+                      {customerSaleType === "CREDIT" && (
+                        <div>
+                          <label className="text-[10px] font-bold text-[#64748B] block mb-1">Date of Payment</label>
+                          <input
+                            type="date"
+                            value={creditPaymentDate}
+                            onChange={(e) => setCreditPaymentDate(e.target.value)}
+                            className="w-full p-2 text-xs bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg focus:bg-white focus:outline-none focus:border-[#123D28]"
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1145,7 +1462,7 @@ export default function RetailPortal() {
                     type="text"
                     value={historySearch}
                     onChange={(e) => setHistorySearch(e.target.value)}
-                    placeholder="Search by invoice number (TRN-RET-...), customer name or phone..."
+                    placeholder="Search by invoice number (C-SGA-... / CR-SGA-...), customer name or phone..."
                     className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#123D28]"
                   />
                 </div>

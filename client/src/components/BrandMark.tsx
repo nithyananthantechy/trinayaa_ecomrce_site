@@ -3,10 +3,11 @@ import React from "react";
 interface BrandMarkProps {
   inverse?: boolean;
   compact?: boolean;
+  dark?: boolean;
   className?: string;
 }
 
-export default function BrandMark({ inverse = false, compact = false, className = "" }: BrandMarkProps) {
+export default function BrandMark({ inverse = false, compact = false, dark = false, className = "" }: BrandMarkProps) {
   if (compact) {
     return (
       <div
@@ -55,8 +56,12 @@ export default function BrandMark({ inverse = false, compact = false, className 
       <div className="flex flex-col items-center justify-center text-center leading-none">
         {/* Centralized, prominent TRINAYAA wordmark without letter-stretching */}
         <div
-          className={`font-serif text-[19px] sm:text-[21px] md:text-[23px] font-bold tracking-[0.1em] leading-tight select-none text-center ${
-            inverse ? "text-white" : "text-[#7A1B28]"
+          className={`font-serif text-[19px] sm:text-[21px] md:text-[23px] tracking-[0.1em] leading-tight select-none text-center ${
+            inverse
+              ? "font-bold text-white"
+              : dark
+                ? "font-extrabold text-[#04140C]"
+                : "font-bold text-[#7A1B28]"
           }`}
           style={{ fontFamily: "'Cinzel', Georgia, serif" }}
         >

@@ -326,9 +326,11 @@ export default function AuthModal({
     setLoading(true);
     if (window.confirmationResult) {
       try {
-        await window.confirmationResult.confirm(loginOtpCode.trim());
+        const cred = await window.confirmationResult.confirm(loginOtpCode.trim());
+        const idToken = await cred.user.getIdToken();
         firebaseAuthMutation.mutate({
           phone: clean,
+          idToken,
           guestToken,
         });
         return;
@@ -415,11 +417,13 @@ export default function AuthModal({
     setLoading(true);
     if (window.confirmationResult) {
       try {
-        await window.confirmationResult.confirm(registerOtp.trim());
+        const cred = await window.confirmationResult.confirm(registerOtp.trim());
+        const idToken = await cred.user.getIdToken();
         firebaseRegisterMutation.mutate({
           name: name.trim(),
           email: registerEmail.trim(),
           phone: cleanPhone,
+          idToken,
           password,
           confirmPassword,
           guestToken,

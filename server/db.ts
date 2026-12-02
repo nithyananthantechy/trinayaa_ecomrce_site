@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { notificationsService, type OrderNotificationEvent } from "./notifications.ts";
 import { generateWhatsAppLink, isValidSocialUrl } from "./sanitize.ts";
 import { OFFICIAL_BRAND_INFO } from "../shared/brandInfo";
+import { pickNextRetailThemeKey } from "../shared/retailThemes";
 
 // Path to SQLite database
 const rawDbUrl = (process.env.DATABASE_URL || "").replace(/^(sqlite:|file:)/, "");
@@ -27,7 +28,11 @@ export function getDatabase(): any {
     _dbInstance = new DatabaseSync(DB_PATH);
     try {
       _dbInstance.exec("PRAGMA journal_mode = WAL;");
+      _dbInstance.exec("PRAGMA synchronous = NORMAL;");
       _dbInstance.exec("PRAGMA busy_timeout = 10000;");
+      _dbInstance.exec("PRAGMA cache_size = -32000;");
+      _dbInstance.exec("PRAGMA temp_store = MEMORY;");
+      _dbInstance.exec("PRAGMA wal_autocheckpoint = 1000;");
       _dbInstance.exec("PRAGMA foreign_keys = ON;");
     } catch {}
     initTables(_dbInstance);
@@ -554,6 +559,7 @@ function initTables(db: any) {
       pin_code TEXT NOT NULL,
       phone TEXT NOT NULL,
       email TEXT,
+      theme_key TEXT NOT NULL DEFAULT 'classic_botanical',
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -710,6 +716,102 @@ function initTables(db: any) {
 
     CREATE INDEX IF NOT EXISTS idx_retail_expenses_branch ON retail_branch_expenses(branch_id, expense_date);
     CREATE INDEX IF NOT EXISTS idx_retail_shipments_branch ON retail_branch_shipments(branch_id, status);
+
+    CREATE TABLE IF NOT EXISTS retail_directory_contacts (
+      id TEXT PRIMARY KEY,
+      branch_id TEXT NOT NULL,
+      category TEXT NOT NULL,
+      name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      notes TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (branch_id) REFERENCES retail_branches(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_retail_dir_contacts_branch ON retail_directory_contacts(branch_id, category);
+
+    CREATE TABLE IF NOT EXISTS retail_agreement_docs (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      doc_type TEXT NOT NULL DEFAULT 'AGREEMENT',
+      description TEXT,
+      content TEXT NOT NULL,
+      file_url TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS retail_doc_access_requests (
+      id TEXT PRIMARY KEY,
+      branch_id TEXT NOT NULL,
+      branch_name TEXT NOT NULL,
+      branch_code TEXT NOT NULL,
+      doc_id TEXT,
+      requested_doc_title TEXT NOT NULL,
+      reason TEXT,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      allocated_minutes INTEGER,
+      approved_at TEXT,
+      expires_at TEXT,
+      approved_by TEXT,
+      admin_notes TEXT,
+      requested_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (branch_id) REFERENCES retail_branches(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_retail_doc_req_branch ON retail_doc_access_requests(branch_id, status);
+
+    CREATE TABLE IF NOT EXISTS retail_payables (
+      id TEXT PRIMARY KEY,
+      branch_id TEXT NOT NULL,
+      branch_name TEXT NOT NULL,
+      branch_code TEXT NOT NULL,
+      vendor_name TEXT NOT NULL,
+      bill_number TEXT,
+      category TEXT NOT NULL DEFAULT 'SUPPLIER',
+      total_amount REAL NOT NULL,
+      paid_amount REAL NOT NULL DEFAULT 0,
+      due_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      payment_method TEXT,
+      payment_reference TEXT,
+      paid_at TEXT,
+      paid_by TEXT,
+      notes TEXT,
+      updated_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (branch_id) REFERENCES retail_branches(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_retail_payables_branch_due ON retail_payables(branch_id, due_date, status);
+
+    CREATE TABLE IF NOT EXISTS pin_delivery_slabs (
+      id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      min_km REAL NOT NULL,
+      max_km REAL NOT NULL,
+      fee REAL NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      updated_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS pin_distance_overrides (
+      id TEXT PRIMARY KEY,
+      store_pin TEXT NOT NULL,
+      customer_pin TEXT NOT NULL,
+      distance_km REAL NOT NULL,
+      custom_fee REAL,
+      updated_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(store_pin, customer_pin)
+    );
 
     -- Store Quality & Compliance Certificates
     CREATE TABLE IF NOT EXISTS certificates (
@@ -881,6 +983,14 @@ function initTables(db: any) {
 
   safeAlter("ALTER TABLE users ADD COLUMN branchId TEXT;");
   safeAlter("ALTER TABLE users ADD COLUMN adminNotes TEXT;");
+  safeAlter("ALTER TABLE retail_branches ADD COLUMN theme_key TEXT NOT NULL DEFAULT 'classic_botanical';");
+  safeAlter("ALTER TABLE retail_sales ADD COLUMN sale_type TEXT NOT NULL DEFAULT 'ON_STORE';");
+  safeAlter("ALTER TABLE retail_sales ADD COLUMN credit_due_date TEXT;");
+  safeAlter("ALTER TABLE retail_sales ADD COLUMN credit_paid_amount REAL NOT NULL DEFAULT 0;");
+  safeAlter("ALTER TABLE retail_sales ADD COLUMN credit_status TEXT NOT NULL DEFAULT 'PAID';");
+  safeAlter("ALTER TABLE retail_sales ADD COLUMN delivery_fee REAL NOT NULL DEFAULT 0;");
+  safeAlter("ALTER TABLE retail_sales ADD COLUMN customer_pin TEXT;");
+  safeAlter("ALTER TABLE retail_sales ADD COLUMN distance_km REAL;");
 
   safeAlter("ALTER TABLE customer_addresses ADD COLUMN addressLine1 TEXT;");
   safeAlter("ALTER TABLE customer_addresses ADD COLUMN addressLine2 TEXT;");
@@ -968,6 +1078,30 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   const [salt, originalHash] = storedHash.split(":");
   const hash = crypto.pbkdf2Sync(password, salt, 100000, 64, "sha512").toString("hex");
   return crypto.timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(originalHash, "hex"));
+}
+
+export function verifyPasswordAsync(password: string, storedHash: string): Promise<boolean> {
+  if (!storedHash || !storedHash.includes(":")) return Promise.resolve(false);
+  const [salt, originalHash] = storedHash.split(":");
+  if (!salt || !originalHash) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    crypto.pbkdf2(password, salt, 100000, 64, "sha512", (err, derivedKey) => {
+      if (err) {
+        resolve(false);
+        return;
+      }
+      try {
+        const expectedBuf = Buffer.from(originalHash, "hex");
+        if (derivedKey.length !== expectedBuf.length) {
+          resolve(false);
+          return;
+        }
+        resolve(crypto.timingSafeEqual(derivedKey, expectedBuf));
+      } catch {
+        resolve(false);
+      }
+    });
+  });
 }
 
 // Compatibility helper for Manus legacy upsertUser
@@ -1568,14 +1702,16 @@ export const usersRepo = {
     if (existing) {
       throw new Error(`User with email "${data.email}" already exists`);
     }
-    const id = "usr_staff_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
-    const hash = hashPassword(data.password);
-    const now = new Date().toISOString();
-    const email = data.email.toLowerCase().trim();
     let role = "ADMIN";
     const reqRole = (data.role || "").toUpperCase();
     if (reqRole === "SUPER_ADMIN") role = "SUPER_ADMIN";
     else if (reqRole === "RETAIL_SHOP_HANDLER") role = "RETAIL_SHOP_HANDLER";
+
+    const idPrefix = role === "RETAIL_SHOP_HANDLER" ? "usr_staff_" : "usr_admin_";
+    const id = idPrefix + Date.now() + "_" + Math.floor(Math.random() * 1000);
+    const hash = hashPassword(data.password);
+    const now = new Date().toISOString();
+    const email = data.email.toLowerCase().trim();
 
     db.prepare(`
       INSERT INTO users (id, email, passwordHash, name, phone, role, status, branchId, createdAt, updatedAt)
@@ -3002,14 +3138,6 @@ export const ordersRepo = {
     }
 
     const recipientName = order.recipientName || parsedAddress?.recipientName || order.customerName || "Customer";
-    const recipientPhone = order.recipientPhone || parsedAddress?.recipientPhone || order.customerPhone || "";
-    const addressLines = [
-      parsedAddress?.addressLine1 || parsedAddress?.street,
-      parsedAddress?.addressLine2,
-      parsedAddress?.landmark ? `Landmark: ${parsedAddress.landmark}` : null,
-      parsedAddress?.district || parsedAddress?.city,
-      parsedAddress?.state ? `${parsedAddress.state} - ${parsedAddress?.pinCode || ""}` : parsedAddress?.pinCode,
-    ].filter(Boolean);
 
     return {
       orderNumber: order.orderNumber,
@@ -3017,11 +3145,13 @@ export const ordersRepo = {
       paymentStatus: order.paymentStatus,
       paymentMethod: order.paymentMethod,
       customerName: order.customerName,
-      customerPhone: order.customerPhone,
-      customerEmail: order.customerEmail,
       recipientName,
-      recipientPhone,
-      shippingAddress: addressLines.join(", ") || (typeof order.shippingAddress === "string" ? order.shippingAddress : ""),
+      customerPhone: undefined as string | undefined,
+      customerEmail: undefined as string | undefined,
+      recipientPhone: undefined as string | undefined,
+      shippingAddress: undefined as string | undefined,
+      city: parsedAddress?.district || parsedAddress?.city || "",
+      state: parsedAddress?.state || "",
       pinCode: parsedAddress?.pinCode || "",
       trackingNumber: order.trackingNumber,
       carrier: order.carrier,
@@ -6354,6 +6484,10 @@ export const productEnquiriesRepo = {
 
 function formatBranch(row: any) {
   if (!row) return null;
+  const fallbackTheme =
+    String(row.code || "").toUpperCase().trim() === "ERODE_HQ"
+      ? "classic_botanical"
+      : "crimson_charcoal";
   return {
     id: row.id,
     code: row.code,
@@ -6364,6 +6498,7 @@ function formatBranch(row: any) {
     pinCode: row.pin_code,
     phone: row.phone,
     email: row.email,
+    themeKey: row.theme_key || fallbackTheme,
     isActive: Boolean(row.is_active),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -6392,7 +6527,7 @@ export const retailBranchesRepo = {
     return row ? formatBranch(row) : null;
   },
 
-  create(data: { code: string; name: string; address: string; city: string; state?: string; pinCode: string; phone: string; email?: string }) {
+  create(data: { code: string; name: string; address: string; city: string; state?: string; pinCode: string; phone: string; email?: string; themeKey?: string }) {
     const db = getDatabase();
     const id = "brn_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
     const now = new Date().toISOString();
@@ -6401,10 +6536,13 @@ export const retailBranchesRepo = {
     if (existing) {
       throw new Error(`Branch with code "${code}" already exists`);
     }
+    const themeKey =
+      data.themeKey?.trim() ||
+      (code === "ERODE_HQ" ? "classic_botanical" : pickNextRetailThemeKey(this.getAll(true)));
     db.prepare(`
-      INSERT INTO retail_branches (id, code, name, address, city, state, pin_code, phone, email, is_active, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-    `).run(id, code, data.name.trim(), data.address.trim(), data.city.trim(), data.state || "Tamil Nadu", data.pinCode.trim(), data.phone.trim(), data.email?.trim() || null, now, now);
+      INSERT INTO retail_branches (id, code, name, address, city, state, pin_code, phone, email, theme_key, is_active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `).run(id, code, data.name.trim(), data.address.trim(), data.city.trim(), data.state || "Tamil Nadu", data.pinCode.trim(), data.phone.trim(), data.email?.trim() || null, themeKey, now, now);
 
     // Automatically seed all existing products into this new branch with initial stock
     const prods = db.prepare("SELECT id, sku FROM products WHERE status != 'Archived'").all() as any[];
@@ -6418,7 +6556,7 @@ export const retailBranchesRepo = {
     return this.getById(id);
   },
 
-  update(id: string, data: { name?: string; address?: string; city?: string; state?: string; pinCode?: string; phone?: string; email?: string; isActive?: number }) {
+  update(id: string, data: { name?: string; address?: string; city?: string; state?: string; pinCode?: string; phone?: string; email?: string; themeKey?: string; isActive?: number }) {
     const db = getDatabase();
     const existing = this.getById(id);
     if (!existing) throw new Error("Branch not found");
@@ -6432,6 +6570,7 @@ export const retailBranchesRepo = {
     if (data.pinCode !== undefined) { fields.push("pin_code = ?"); values.push(data.pinCode.trim()); }
     if (data.phone !== undefined) { fields.push("phone = ?"); values.push(data.phone.trim()); }
     if (data.email !== undefined) { fields.push("email = ?"); values.push(data.email?.trim() || null); }
+    if (data.themeKey !== undefined) { fields.push("theme_key = ?"); values.push(data.themeKey.trim()); }
     if (data.isActive !== undefined) { fields.push("is_active = ?"); values.push(data.isActive); }
     fields.push("updated_at = ?");
     values.push(now);
@@ -6610,11 +6749,19 @@ export const retailStockRepo = {
 };
 
 export const retailSalesRepo = {
-  generateInvoiceNumber() {
+  generateInvoiceNumber(saleType: "ON_STORE" | "CREDIT" = "ON_STORE") {
     const db = getDatabase();
-    const year = new Date().getFullYear();
-    const count = (db.prepare("SELECT COUNT(*) as count FROM retail_sales").get() as any)?.count || 0;
-    return `TRN-RET-${year}-${String(count + 1).padStart(5, "0")}`;
+    const prefix = saleType === "CREDIT" ? "CR-SGA-" : "C-SGA-";
+    const countRow = db
+      .prepare("SELECT COUNT(*) as count FROM retail_sales WHERE invoice_number LIKE ?")
+      .get(`${prefix}%`) as any;
+    let seq = Number(countRow?.count || 0) + 1;
+    let candidate = `${prefix}${String(seq).padStart(4, "0")}`;
+    while (db.prepare("SELECT 1 FROM retail_sales WHERE invoice_number = ?").get(candidate)) {
+      seq += 1;
+      candidate = `${prefix}${String(seq).padStart(4, "0")}`;
+    }
+    return candidate;
   },
 
   processSale(
@@ -6628,7 +6775,12 @@ export const retailSalesRepo = {
       discountAmount?: number;
       discountReason?: string;
       taxAmount?: number;
+      deliveryFee?: number;
+      customerPin?: string;
+      distanceKm?: number;
       paymentMethod: "CASH" | "UPI" | "CARD";
+      saleType?: "ON_STORE" | "CREDIT";
+      creditDueDate?: string;
       notes?: string;
     },
     items: Array<{ productId: string; sku?: string; packSize: string; unitPrice: number; quantity: number }>
@@ -6679,20 +6831,28 @@ export const retailSalesRepo = {
 
       const discountAmount = Math.max(0, saleData.discountAmount || 0);
       const taxAmount = Math.max(0, saleData.taxAmount || 0);
-      const total = Math.max(0, subtotal - discountAmount + taxAmount);
+      const deliveryFee = Math.max(0, saleData.deliveryFee || 0);
+      const total = Math.max(0, subtotal - discountAmount + taxAmount + deliveryFee);
 
       const saleId = "sale_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
-      const invoiceNumber = this.generateInvoiceNumber();
+      const isCreditSale = saleData.saleType === "CREDIT";
+      const saleType: "ON_STORE" | "CREDIT" = isCreditSale ? "CREDIT" : "ON_STORE";
+      const invoiceNumber = this.generateInvoiceNumber(saleType);
       const now = new Date().toISOString();
+      const paymentStatus = isCreditSale ? "PENDING" : "PAID";
+      const creditStatus = isCreditSale ? "PENDING" : "PAID";
+      const creditPaidAmount = isCreditSale ? 0 : total;
+      const creditDueDate = isCreditSale ? (saleData.creditDueDate || now.slice(0, 10)) : null;
 
       // 2. Insert Retail Sale
       db.prepare(`
         INSERT INTO retail_sales (
           id, invoice_number, branch_id, handler_id, handler_name, customer_name,
           customer_phone, customer_email, subtotal, discount_amount, discount_reason,
-          tax_amount, total, payment_method, payment_status, sale_status, notes,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PAID', 'COMPLETED', ?, ?, ?)
+          tax_amount, delivery_fee, customer_pin, distance_km, total, payment_method, payment_status, sale_status,
+          sale_type, credit_due_date, credit_paid_amount, credit_status,
+          notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'COMPLETED', ?, ?, ?, ?, ?, ?, ?)
       `).run(
         saleId,
         invoiceNumber,
@@ -6706,8 +6866,16 @@ export const retailSalesRepo = {
         discountAmount,
         saleData.discountReason || null,
         taxAmount,
+        deliveryFee,
+        saleData.customerPin?.trim() || null,
+        saleData.distanceKm ?? null,
         total,
         saleData.paymentMethod,
+        paymentStatus,
+        saleType,
+        creditDueDate,
+        creditPaidAmount,
+        creditStatus,
         saleData.notes || null,
         now,
         now
@@ -9204,5 +9372,1042 @@ export const certificatesRepo = {
     db.prepare("DELETE FROM certificates WHERE id = ?").run(id);
     auditLogsRepo.log(actor, "CERTIFICATE_DELETED", `Removed certificate "${existing.title}"`);
     return true;
+  },
+};
+
+// ==========================================
+// RETAIL DIRECTORY & STORE DOCS REPOSITORIES
+// ==========================================
+
+export type DirectoryContactCategory =
+  | "CLIENT"
+  | "EVERY_NUMBER"
+  | "MANAGER"
+  | "SHOP_OWNER"
+  | "LINEMAN"
+  | "MEDICAL"
+  | "FIRE_STATION";
+
+function ensureDefaultDirectoryContacts(branchId: string) {
+  const db = getDatabase();
+  const countRow = db
+    .prepare("SELECT COUNT(*) as c FROM retail_directory_contacts WHERE branch_id = ?")
+    .get(branchId) as any;
+  if ((countRow?.c || 0) > 0) return;
+
+  const now = new Date().toISOString();
+  const demoContacts: Array<{
+    category: DirectoryContactCategory;
+    name: string;
+    phone: string;
+    notes: string;
+  }> = [
+    {
+      category: "CLIENT",
+      name: "Aravindhan Herbal Mart",
+      phone: "+91 98422 44110",
+      notes: "Regular weekly bulk buyer — Moringa & Ashwagandha",
+    },
+    {
+      category: "EVERY_NUMBER",
+      name: "TRINAYAA Store Counter Desk",
+      phone: "+91 94422 18990",
+      notes: "General store enquiry & customer callback line",
+    },
+    {
+      category: "MANAGER",
+      name: "Karthikeyan S. (Store Manager)",
+      phone: "+91 94431 77219",
+      notes: "Shift supervision, POS closing & stock verification",
+    },
+    {
+      category: "SHOP_OWNER",
+      name: "TRINAYAA Enterprises (Shop Owner)",
+      phone: "+91 98427 11880",
+      notes: "Proprietor & dispatch authorization",
+    },
+    {
+      category: "LINEMAN",
+      name: "TNEB Feeder Lineman — Erode",
+      phone: "+91 94430 61204",
+      notes: "Electricity board feeder & meter maintenance",
+    },
+    {
+      category: "MEDICAL",
+      name: "Erode Emergency Medical Care",
+      phone: "+91 424 225 8100",
+      notes: "24/7 First Aid & Ambulance (108)",
+    },
+    {
+      category: "FIRE_STATION",
+      name: "Erode Fire & Rescue Station",
+      phone: "101",
+      notes: "24/7 Fire & Safety Emergency Helpline",
+    },
+  ];
+
+  const stmt = db.prepare(`
+    INSERT INTO retail_directory_contacts (id, branch_id, category, name, phone, notes, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'System', ?, ?)
+  `);
+  demoContacts.forEach((item, idx) => {
+    stmt.run(
+      `rdc_demo_${branchId}_${idx + 1}`,
+      branchId,
+      item.category,
+      item.name,
+      item.phone,
+      item.notes,
+      now,
+      now
+    );
+  });
+}
+
+export const retailDirectoryRepo = {
+  listByBranch(branchId: string, category?: string) {
+    ensureDefaultDirectoryContacts(branchId);
+    const db = getDatabase();
+    if (category && category !== "ALL") {
+      return db
+        .prepare(
+          "SELECT * FROM retail_directory_contacts WHERE branch_id = ? AND category = ? ORDER BY name ASC"
+        )
+        .all(branchId, category) as any[];
+    }
+    return db
+      .prepare(
+        "SELECT * FROM retail_directory_contacts WHERE branch_id = ? ORDER BY category ASC, name ASC"
+      )
+      .all(branchId) as any[];
+  },
+
+  create(data: {
+    branchId: string;
+    category: DirectoryContactCategory;
+    name: string;
+    phone: string;
+    notes?: string;
+    createdBy?: string;
+  }) {
+    const db = getDatabase();
+    const id = "rdc_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO retail_directory_contacts (id, branch_id, category, name, phone, notes, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.branchId,
+      data.category,
+      data.name.trim(),
+      data.phone.trim(),
+      data.notes?.trim() || null,
+      data.createdBy || null,
+      now,
+      now
+    );
+    return db.prepare("SELECT * FROM retail_directory_contacts WHERE id = ?").get(id) as any;
+  },
+
+  delete(id: string, branchId: string) {
+    const db = getDatabase();
+    const existing = db
+      .prepare("SELECT * FROM retail_directory_contacts WHERE id = ? AND branch_id = ?")
+      .get(id, branchId) as any;
+    if (!existing) throw new Error("Contact not found in this branch");
+    db.prepare("DELETE FROM retail_directory_contacts WHERE id = ? AND branch_id = ?").run(id, branchId);
+    return { success: true };
+  },
+};
+
+function ensureDefaultAgreementDocs() {
+  const db = getDatabase();
+  const countRow = db.prepare("SELECT COUNT(*) as c FROM retail_agreement_docs").get() as any;
+  if ((countRow?.c || 0) > 0) {
+    db.prepare(
+      "UPDATE retail_agreement_docs SET file_url = '/images/docs/sample-agreement.svg' WHERE id = 'rdoc_franchise_agreement' AND (file_url IS NULL OR file_url = '')"
+    ).run();
+    return;
+  }
+  const now = new Date().toISOString();
+  const defaults = [
+    {
+      id: "rdoc_franchise_agreement",
+      title: "TRINAYAA Retail Outlet Operations & Franchise Agreement",
+      docType: "AGREEMENT",
+      description: "Standard operating terms, brand usage, stock settlement & POS compliance agreement.",
+      content:
+        "TRINAYAA ENTERPRISES — RETAIL OUTLET OPERATIONS AGREEMENT\n\n1. Brand & Quality Standards: All herbs, raw powders, and natural seeds sold at the outlet must strictly carry verified TRINAYAA packaging and batch labels.\n2. Pricing & Billing Compliance: All counter sales (On Store & Credit) must be recorded in TRINAYAA Retail POS with accurate customer/payment details.\n3. Stock & Dispatch Reconciliation: Branch handlers must verify incoming HQ shipments within 24 hours of receipt and report discrepancies immediately.\n4. Confidentiality & View-Only Records: Agreement documents are confidential property of TRINAYAA Enterprises and are provided strictly for temporary read-only inspection.",
+      fileUrl: "/images/docs/sample-agreement.svg",
+    },
+    {
+      id: "rdoc_premises_lease",
+      title: "Retail Branch Premises Lease & Compliance Summary",
+      docType: "LEASE_AGREEMENT",
+      description: "Store premises rental terms, safety compliance, and municipal trade guidelines.",
+      content:
+        "TRINAYAA ENTERPRISES — PREMISES LEASE & COMPLIANCE SUMMARY\n\n1. Permitted Use: Retail display and sale of pure botanical herbs, raw powders, and natural seeds.\n2. Safety & Emergency Readiness: Maintain active fire extinguisher inspection logs and emergency contact directory (Medical, Fire Station, Lineman) at the counter.\n3. Inspection Access: Authorized store managers may inspect this summary during the time window allocated by Super Admin.",
+    },
+    {
+      id: "rdoc_fssai_trade_deed",
+      title: "TRINAYAA FSSAI & Trade License Compliance Deed",
+      docType: "LICENSE",
+      description: "Food safety registration, hygienic packing norms, and retail display compliance.",
+      content:
+        "TRINAYAA ENTERPRISES — FSSAI & TRADE LICENSE COMPLIANCE DEED\n\n1. FSSAI Hygiene Protocol: Store all raw herbal powders and seeds in moisture-sealed food-grade containers away from direct sunlight.\n2. Batch Traceability: Every retail pouch must retain its batch code and packing date.\n3. Time-Allocated Verification: This document is strictly read-only for authorized retail inspection.",
+    },
+  ];
+  const stmt = db.prepare(`
+    INSERT INTO retail_agreement_docs (id, title, doc_type, description, content, file_url, is_active, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 1, 'System', ?, ?)
+  `);
+  for (const d of defaults as Array<any>) {
+    stmt.run(d.id, d.title, d.docType, d.description, d.content, d.fileUrl || null, now, now);
+  }
+}
+
+function formatDocSummary(row: any) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    title: row.title,
+    docType: row.doc_type,
+    description: row.description,
+    isActive: Boolean(row.is_active),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function formatDocFull(row: any) {
+  if (!row) return null;
+  return {
+    ...formatDocSummary(row),
+    content: row.content,
+    fileUrl: row.file_url,
+    createdBy: row.created_by,
+  };
+}
+
+function formatDocRequest(row: any) {
+  if (!row) return null;
+  const nowMs = Date.now();
+  const expiresMs = row.expires_at ? new Date(row.expires_at).getTime() : 0;
+  const remainingSeconds =
+    row.status === "APPROVED" && expiresMs > nowMs
+      ? Math.max(0, Math.floor((expiresMs - nowMs) / 1000))
+      : 0;
+  const effectiveStatus =
+    row.status === "APPROVED" && row.expires_at && expiresMs <= nowMs
+      ? "EXPIRED"
+      : row.status;
+
+  return {
+    id: row.id,
+    branchId: row.branch_id,
+    branchName: row.branch_name,
+    branchCode: row.branch_code,
+    docId: row.doc_id,
+    requestedDocTitle: row.requested_doc_title,
+    reason: row.reason,
+    status: effectiveStatus,
+    allocatedMinutes: row.allocated_minutes,
+    approvedAt: row.approved_at,
+    expiresAt: row.expires_at,
+    approvedBy: row.approved_by,
+    adminNotes: row.admin_notes,
+    requestedBy: row.requested_by,
+    remainingSeconds,
+    isAccessible: effectiveStatus === "APPROVED" && remainingSeconds > 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function ensureDefaultDocRequests(branchId?: string) {
+  ensureDefaultAgreementDocs();
+  const db = getDatabase();
+  const countRow = db.prepare("SELECT COUNT(*) as c FROM retail_doc_access_requests").get() as any;
+  if ((countRow?.c || 0) > 0) return;
+
+  const targetBranch =
+    (branchId
+      ? (db.prepare("SELECT id, name, code FROM retail_branches WHERE id = ?").get(branchId) as any)
+      : null) ||
+    (db.prepare("SELECT id, name, code FROM retail_branches WHERE UPPER(code) = 'ERODE_HQ'").get() as any) ||
+    (db.prepare("SELECT id, name, code FROM retail_branches LIMIT 1").get() as any);
+
+  if (!targetBranch) return;
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const expiresIso = new Date(now.getTime() + 240 * 60_000).toISOString(); // 4 hours active demo window
+
+  db.prepare(`
+    INSERT INTO retail_doc_access_requests (
+      id, branch_id, branch_name, branch_code, doc_id, requested_doc_title,
+      reason, status, allocated_minutes, approved_at, expires_at, approved_by, admin_notes,
+      requested_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'APPROVED', 240, ?, ?, 'Super Admin', 'Demo 4-hour view-only allocation', 'TRINAYAA Retail Staff', ?, ?)
+  `).run(
+    "rdr_demo_active_1",
+    targetBranch.id,
+    targetBranch.name,
+    targetBranch.code,
+    "rdoc_franchise_agreement",
+    "TRINAYAA Retail Outlet Operations & Franchise Agreement",
+    "Quarterly branch compliance & POS audit check",
+    nowIso,
+    expiresIso,
+    nowIso,
+    nowIso
+  );
+
+  db.prepare(`
+    INSERT INTO retail_doc_access_requests (
+      id, branch_id, branch_name, branch_code, doc_id, requested_doc_title,
+      reason, status, requested_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', 'TRINAYAA Retail Staff', ?, ?)
+  `).run(
+    "rdr_demo_pending_2",
+    targetBranch.id,
+    targetBranch.name,
+    targetBranch.code,
+    "rdoc_premises_lease",
+    "Retail Branch Premises Lease & Compliance Summary",
+    "Requested for municipal renewal verification",
+    nowIso,
+    nowIso
+  );
+}
+
+export const retailDocsRepo = {
+  listCatalogForRetail() {
+    ensureDefaultAgreementDocs();
+    const db = getDatabase();
+    const rows = db
+      .prepare("SELECT * FROM retail_agreement_docs WHERE is_active = 1 ORDER BY title ASC")
+      .all() as any[];
+    return rows.map(formatDocSummary);
+  },
+
+  listAllForAdmin() {
+    ensureDefaultAgreementDocs();
+    const db = getDatabase();
+    const rows = db
+      .prepare("SELECT * FROM retail_agreement_docs ORDER BY updated_at DESC")
+      .all() as any[];
+    return rows.map(formatDocFull);
+  },
+
+  saveDoc(data: {
+    id?: string;
+    title: string;
+    docType?: string;
+    description?: string;
+    content: string;
+    fileUrl?: string | null;
+    isActive?: boolean;
+    actor?: string;
+  }) {
+    ensureDefaultAgreementDocs();
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    if (data.id) {
+      const existing = db.prepare("SELECT * FROM retail_agreement_docs WHERE id = ?").get(data.id) as any;
+      if (!existing) throw new Error("Agreement document not found");
+      db.prepare(`
+        UPDATE retail_agreement_docs
+        SET title = ?, doc_type = ?, description = ?, content = ?, file_url = ?, is_active = ?, updated_at = ?
+        WHERE id = ?
+      `).run(
+        data.title.trim(),
+        (data.docType || "AGREEMENT").trim(),
+        data.description?.trim() || null,
+        data.content.trim(),
+        data.fileUrl ?? existing.file_url,
+        data.isActive === false ? 0 : 1,
+        now,
+        data.id
+      );
+      return formatDocFull(db.prepare("SELECT * FROM retail_agreement_docs WHERE id = ?").get(data.id));
+    }
+    const id = "rdoc_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+    db.prepare(`
+      INSERT INTO retail_agreement_docs (id, title, doc_type, description, content, file_url, is_active, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.title.trim(),
+      (data.docType || "AGREEMENT").trim(),
+      data.description?.trim() || null,
+      data.content.trim(),
+      data.fileUrl || null,
+      data.isActive === false ? 0 : 1,
+      data.actor || "Admin",
+      now,
+      now
+    );
+    return formatDocFull(db.prepare("SELECT * FROM retail_agreement_docs WHERE id = ?").get(id));
+  },
+
+  deleteDoc(id: string) {
+    const db = getDatabase();
+    db.prepare("DELETE FROM retail_agreement_docs WHERE id = ?").run(id);
+    return { success: true };
+  },
+
+  listRequestsByBranch(branchId: string) {
+    ensureDefaultDocRequests(branchId);
+    const db = getDatabase();
+    const rows = db
+      .prepare("SELECT * FROM retail_doc_access_requests WHERE branch_id = ? ORDER BY created_at DESC")
+      .all(branchId) as any[];
+    return rows.map(formatDocRequest);
+  },
+
+  listAllRequestsForAdmin() {
+    ensureDefaultDocRequests();
+    const db = getDatabase();
+    const rows = db
+      .prepare("SELECT * FROM retail_doc_access_requests ORDER BY CASE WHEN status = 'PENDING' THEN 0 ELSE 1 END, created_at DESC")
+      .all() as any[];
+    return rows.map(formatDocRequest);
+  },
+
+  createRequest(data: {
+    branchId: string;
+    branchName: string;
+    branchCode: string;
+    docId?: string;
+    requestedDocTitle: string;
+    reason?: string;
+    requestedBy: string;
+  }) {
+    const db = getDatabase();
+    const id = "rdr_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO retail_doc_access_requests (
+        id, branch_id, branch_name, branch_code, doc_id, requested_doc_title,
+        reason, status, requested_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?)
+    `).run(
+      id,
+      data.branchId,
+      data.branchName,
+      data.branchCode,
+      data.docId || null,
+      data.requestedDocTitle.trim(),
+      data.reason?.trim() || null,
+      data.requestedBy,
+      now,
+      now
+    );
+    return formatDocRequest(db.prepare("SELECT * FROM retail_doc_access_requests WHERE id = ?").get(id));
+  },
+
+  allocateAccess(data: {
+    requestId: string;
+    docId: string;
+    allocatedMinutes: number;
+    approvedBy: string;
+    adminNotes?: string;
+  }) {
+    const db = getDatabase();
+    const req = db.prepare("SELECT * FROM retail_doc_access_requests WHERE id = ?").get(data.requestId) as any;
+    if (!req) throw new Error("Document request not found");
+    const doc = db.prepare("SELECT * FROM retail_agreement_docs WHERE id = ?").get(data.docId) as any;
+    if (!doc) throw new Error("Selected agreement document not found");
+
+    const mins = Math.max(1, Math.min(43200, Math.round(data.allocatedMinutes)));
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + mins * 60_000).toISOString();
+
+    db.prepare(`
+      UPDATE retail_doc_access_requests
+      SET doc_id = ?, status = 'APPROVED', allocated_minutes = ?, approved_at = ?, expires_at = ?, approved_by = ?, admin_notes = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      doc.id,
+      mins,
+      now.toISOString(),
+      expiresAt,
+      data.approvedBy,
+      data.adminNotes?.trim() || null,
+      now.toISOString(),
+      data.requestId
+    );
+    return formatDocRequest(db.prepare("SELECT * FROM retail_doc_access_requests WHERE id = ?").get(data.requestId));
+  },
+
+  revokeOrReject(requestId: string, status: "REVOKED" | "REJECTED", actor: string, adminNotes?: string) {
+    const db = getDatabase();
+    const req = db.prepare("SELECT * FROM retail_doc_access_requests WHERE id = ?").get(requestId) as any;
+    if (!req) throw new Error("Document request not found");
+    const now = new Date().toISOString();
+    db.prepare(`
+      UPDATE retail_doc_access_requests
+      SET status = ?, approved_by = ?, admin_notes = COALESCE(?, admin_notes), updated_at = ?
+      WHERE id = ?
+    `).run(status, actor, adminNotes?.trim() || null, now, requestId);
+    return formatDocRequest(db.prepare("SELECT * FROM retail_doc_access_requests WHERE id = ?").get(requestId));
+  },
+
+  viewAllocatedDocument(requestId: string, branchId: string) {
+    const db = getDatabase();
+    const reqRow = db
+      .prepare("SELECT * FROM retail_doc_access_requests WHERE id = ? AND branch_id = ?")
+      .get(requestId, branchId) as any;
+    if (!reqRow) throw new Error("Document request not found for this branch");
+    const formatted = formatDocRequest(reqRow)!;
+    if (!formatted.isAccessible) {
+      throw new Error(
+        formatted.status === "EXPIRED"
+          ? "Allocated viewing time has expired. Please request access again."
+          : "Document access is not currently approved."
+      );
+    }
+    const docRow = reqRow.doc_id
+      ? (db.prepare("SELECT * FROM retail_agreement_docs WHERE id = ?").get(reqRow.doc_id) as any)
+      : null;
+    if (!docRow) throw new Error("Allocated agreement document is unavailable.");
+    return {
+      request: formatted,
+      document: formatDocFull(docRow),
+    };
+  },
+};
+
+// ==========================================
+// RETAIL PAYABLES & RECEIVABLES REPOSITORY
+// ==========================================
+
+function ensureDefaultPayables(branchId?: string) {
+  const db = getDatabase();
+  const countRow = db.prepare("SELECT COUNT(*) as c FROM retail_payables").get() as any;
+  if ((countRow?.c || 0) > 0) return;
+
+  const targetBranch =
+    (branchId
+      ? (db.prepare("SELECT id, name, code FROM retail_branches WHERE id = ?").get(branchId) as any)
+      : null) ||
+    (db.prepare("SELECT id, name, code FROM retail_branches WHERE UPPER(code) = 'ERODE_HQ'").get() as any) ||
+    (db.prepare("SELECT id, name, code FROM retail_branches LIMIT 1").get() as any);
+
+  if (!targetBranch) return;
+
+  const today = new Date();
+  const todayStr = today.toISOString().slice(0, 10);
+  const in3Days = new Date(today.getTime() + 3 * 86400_000).toISOString().slice(0, 10);
+  const yesterday = new Date(today.getTime() - 1 * 86400_000).toISOString().slice(0, 10);
+  const nowIso = today.toISOString();
+
+  const stmt = db.prepare(`
+    INSERT INTO retail_payables (
+      id, branch_id, branch_name, branch_code, vendor_name, bill_number, category,
+      total_amount, paid_amount, due_date, status, payment_method, paid_at, paid_by,
+      notes, updated_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  stmt.run(
+    "rpay_demo_1",
+    targetBranch.id,
+    targetBranch.name,
+    targetBranch.code,
+    "Sri Amman Herbal Packaging Co.",
+    "INV-PKG-409",
+    "SUPPLIER",
+    4800,
+    0,
+    todayStr,
+    "PENDING",
+    null,
+    null,
+    null,
+    "Kraft stand-up pouches & batch labels",
+    "TRINAYAA Retail Staff",
+    nowIso,
+    nowIso
+  );
+
+  stmt.run(
+    "rpay_demo_2",
+    targetBranch.id,
+    targetBranch.name,
+    targetBranch.code,
+    "TNEB Commercial Electricity Board",
+    "EB-ERD-2026-12",
+    "UTILITIES",
+    2150,
+    500,
+    in3Days,
+    "PARTIAL",
+    "UPI",
+    nowIso,
+    "Admin",
+    "Monthly store power & AC meter bill",
+    "TRINAYAA Retail Staff",
+    nowIso,
+    nowIso
+  );
+
+  stmt.run(
+    "rpay_demo_3",
+    targetBranch.id,
+    targetBranch.name,
+    targetBranch.code,
+    "Kaveri Farm Raw Herbs Transport",
+    "LR-8821",
+    "LOGISTICS",
+    1500,
+    1500,
+    yesterday,
+    "PAID",
+    "CASH",
+    nowIso,
+    "Admin",
+    "Farm-to-branch morning herbal lot delivery",
+    "TRINAYAA Retail Staff",
+    nowIso,
+    nowIso
+  );
+}
+
+function formatPayable(row: any) {
+  if (!row) return null;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const totalAmount = Number(row.total_amount || 0);
+  const paidAmount = Number(row.paid_amount || 0);
+  const remainingAmount = Math.max(0, totalAmount - paidAmount);
+  const status =
+    remainingAmount <= 0 ? "PAID" : paidAmount > 0 ? "PARTIAL" : row.status || "PENDING";
+
+  return {
+    id: row.id,
+    branchId: row.branch_id,
+    branchName: row.branch_name,
+    branchCode: row.branch_code,
+    vendorName: row.vendor_name,
+    billNumber: row.bill_number,
+    category: row.category,
+    totalAmount,
+    paidAmount,
+    remainingAmount,
+    dueDate: row.due_date,
+    status,
+    paymentMethod: row.payment_method,
+    paymentReference: row.payment_reference,
+    paidAt: row.paid_at,
+    paidBy: row.paid_by,
+    notes: row.notes,
+    updatedBy: row.updated_by,
+    isDueToday: status !== "PAID" && row.due_date === todayStr,
+    isOverdue: status !== "PAID" && row.due_date < todayStr,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function formatReceivable(row: any) {
+  if (!row) return null;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const total = Number(row.total || 0);
+  const paidAmount = Number(row.credit_paid_amount || 0);
+  const remainingAmount = Math.max(0, total - paidAmount);
+  const noteDateMatch = String(row.notes || "").match(/Date of Payment:\s*(\d{4}-\d{2}-\d{2})/i);
+  const dueDate =
+    row.credit_due_date ||
+    noteDateMatch?.[1] ||
+    String(row.created_at || "").slice(0, 10);
+  const status =
+    remainingAmount <= 0 ? "PAID" : paidAmount > 0 ? "PARTIAL" : row.credit_status || "PENDING";
+
+  return {
+    id: row.id,
+    invoiceNumber: row.invoice_number,
+    branchId: row.branch_id,
+    branchName: row.branchName || row.branch_name || "Retail Branch",
+    branchCode: row.branchCode || row.branch_code || "BRANCH",
+    customerName: row.customer_name || "Walk-in Customer",
+    customerPhone: row.customer_phone || "",
+    total,
+    paidAmount,
+    remainingAmount,
+    dueDate,
+    status,
+    notes: row.notes,
+    isDueToday: status !== "PAID" && dueDate === todayStr,
+    isOverdue: status !== "PAID" && Boolean(dueDate) && dueDate < todayStr,
+    createdAt: row.created_at,
+  };
+}
+
+export const retailPayablesRepo = {
+  getOverview(branchId?: string) {
+    ensureDefaultPayables(branchId);
+    const db = getDatabase();
+
+    const payablesSql = branchId
+      ? "SELECT * FROM retail_payables WHERE branch_id = ? ORDER BY CASE WHEN status = 'PAID' THEN 1 ELSE 0 END, due_date ASC"
+      : "SELECT * FROM retail_payables ORDER BY CASE WHEN status = 'PAID' THEN 1 ELSE 0 END, due_date ASC";
+    const payableRows = (branchId ? db.prepare(payablesSql).all(branchId) : db.prepare(payablesSql).all()) as any[];
+    const payables = payableRows.map(formatPayable).filter(Boolean) as any[];
+
+    const receivablesSql = branchId
+      ? `SELECT s.*, b.name as branchName, b.code as branchCode
+         FROM retail_sales s
+         LEFT JOIN retail_branches b ON s.branch_id = b.id
+         WHERE s.branch_id = ? AND (s.sale_type = 'CREDIT' OR s.notes LIKE '%Credit Sale%' OR s.invoice_number LIKE 'CR-SGA-%')
+         ORDER BY CASE WHEN s.credit_status = 'PAID' THEN 1 ELSE 0 END, COALESCE(s.credit_due_date, s.created_at) ASC`
+      : `SELECT s.*, b.name as branchName, b.code as branchCode
+         FROM retail_sales s
+         LEFT JOIN retail_branches b ON s.branch_id = b.id
+         WHERE s.sale_type = 'CREDIT' OR s.notes LIKE '%Credit Sale%' OR s.invoice_number LIKE 'CR-SGA-%'
+         ORDER BY CASE WHEN s.credit_status = 'PAID' THEN 1 ELSE 0 END, COALESCE(s.credit_due_date, s.created_at) ASC`;
+    const recRows = (branchId ? db.prepare(receivablesSql).all(branchId) : db.prepare(receivablesSql).all()) as any[];
+    const receivables = recRows.map(formatReceivable).filter(Boolean) as any[];
+
+    const totalPayables = payables.reduce((sum, p) => sum + p.totalAmount, 0);
+    const pendingPayables = payables.reduce((sum, p) => sum + p.remainingAmount, 0);
+    const totalReceivables = receivables.reduce((sum, r) => sum + r.total, 0);
+    const pendingReceivables = receivables.reduce((sum, r) => sum + r.remainingAmount, 0);
+    const remainingPendingPayment = pendingPayables + pendingReceivables;
+    const dueTodayCount =
+      payables.filter((p) => p.isDueToday).length +
+      receivables.filter((r) => r.isDueToday).length;
+    const overdueCount =
+      payables.filter((p) => p.isOverdue).length +
+      receivables.filter((r) => r.isOverdue).length;
+
+    return {
+      payables,
+      receivables,
+      summary: {
+        totalPayables,
+        pendingPayables,
+        totalReceivables,
+        pendingReceivables,
+        remainingPendingPayment,
+        dueTodayCount,
+        overdueCount,
+      },
+    };
+  },
+
+  upsertPayable(data: {
+    id?: string;
+    branchId: string;
+    vendorName: string;
+    billNumber?: string;
+    category?: string;
+    totalAmount: number;
+    dueDate: string;
+    notes?: string;
+    actor: string;
+  }) {
+    const db = getDatabase();
+    const branch = retailBranchesRepo.getById(data.branchId);
+    if (!branch) throw new Error("Branch not found");
+    const now = new Date().toISOString();
+
+    if (data.id) {
+      const existing = db.prepare("SELECT * FROM retail_payables WHERE id = ?").get(data.id) as any;
+      if (!existing) throw new Error("Payable bill not found");
+      const nextPaid = Number(existing.paid_amount || 0);
+      const nextTotal = Math.max(0, Number(data.totalAmount));
+      const nextStatus = nextPaid >= nextTotal ? "PAID" : nextPaid > 0 ? "PARTIAL" : "PENDING";
+      db.prepare(`
+        UPDATE retail_payables
+        SET vendor_name = ?, bill_number = ?, category = ?, total_amount = ?, due_date = ?, status = ?, notes = ?, updated_by = ?, updated_at = ?
+        WHERE id = ?
+      `).run(
+        data.vendorName.trim(),
+        data.billNumber?.trim() || null,
+        (data.category || "SUPPLIER").trim(),
+        nextTotal,
+        data.dueDate.trim(),
+        nextStatus,
+        data.notes?.trim() || null,
+        data.actor,
+        now,
+        data.id
+      );
+      return formatPayable(db.prepare("SELECT * FROM retail_payables WHERE id = ?").get(data.id));
+    }
+
+    const id = "rpay_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+    db.prepare(`
+      INSERT INTO retail_payables (
+        id, branch_id, branch_name, branch_code, vendor_name, bill_number, category,
+        total_amount, paid_amount, due_date, status, notes, updated_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'PENDING', ?, ?, ?, ?)
+    `).run(
+      id,
+      branch.id,
+      branch.name,
+      branch.code,
+      data.vendorName.trim(),
+      data.billNumber?.trim() || null,
+      (data.category || "SUPPLIER").trim(),
+      Math.max(0, Number(data.totalAmount)),
+      data.dueDate.trim(),
+      data.notes?.trim() || null,
+      data.actor,
+      now,
+      now
+    );
+    return formatPayable(db.prepare("SELECT * FROM retail_payables WHERE id = ?").get(id));
+  },
+
+  recordPayablePayment(data: {
+    id: string;
+    amount: number;
+    paymentMethod: "CASH" | "UPI" | "BANK_TRANSFER" | "CARD";
+    paymentReference?: string;
+    paidBy: string;
+  }) {
+    const db = getDatabase();
+    const existing = db.prepare("SELECT * FROM retail_payables WHERE id = ?").get(data.id) as any;
+    if (!existing) throw new Error("Payable bill not found");
+    const totalAmount = Number(existing.total_amount || 0);
+    const prevPaid = Number(existing.paid_amount || 0);
+    const nextPaid = Math.min(totalAmount, prevPaid + Math.max(0, Number(data.amount)));
+    const nextStatus = nextPaid >= totalAmount ? "PAID" : nextPaid > 0 ? "PARTIAL" : "PENDING";
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      UPDATE retail_payables
+      SET paid_amount = ?, status = ?, payment_method = ?, payment_reference = ?, paid_at = ?, paid_by = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      nextPaid,
+      nextStatus,
+      data.paymentMethod,
+      data.paymentReference?.trim() || null,
+      now,
+      data.paidBy,
+      now,
+      data.id
+    );
+    return formatPayable(db.prepare("SELECT * FROM retail_payables WHERE id = ?").get(data.id));
+  },
+
+  recordReceivablePayment(data: { saleId: string; amount: number; actor: string }) {
+    const db = getDatabase();
+    const sale = db.prepare("SELECT * FROM retail_sales WHERE id = ?").get(data.saleId) as any;
+    if (!sale) throw new Error("Credit sale not found");
+    const total = Number(sale.total || 0);
+    const prevPaid = Number(sale.credit_paid_amount || 0);
+    const nextPaid = Math.min(total, prevPaid + Math.max(0, Number(data.amount)));
+    const nextCreditStatus = nextPaid >= total ? "PAID" : nextPaid > 0 ? "PARTIAL" : "PENDING";
+    const nextPaymentStatus = nextPaid >= total ? "PAID" : "PENDING";
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      UPDATE retail_sales
+      SET credit_paid_amount = ?, credit_status = ?, payment_status = ?, updated_at = ?
+      WHERE id = ?
+    `).run(nextPaid, nextCreditStatus, nextPaymentStatus, now, data.saleId);
+
+    auditLogsRepo.log(
+      data.actor,
+      "RETAIL_CREDIT_COLLECTED",
+      `Collected ₹${data.amount} for Credit Invoice ${sale.invoice_number} (Status: ${nextCreditStatus})`
+    );
+    return formatReceivable(db.prepare("SELECT * FROM retail_sales WHERE id = ?").get(data.saleId));
+  },
+};
+
+// ==========================================
+// PIN-TO-PIN DISTANCE DELIVERY & BRANCH ROUTING
+// ==========================================
+
+function ensureDefaultPinSlabs() {
+  const db = getDatabase();
+  const countRow = db.prepare("SELECT COUNT(*) as c FROM pin_delivery_slabs").get() as any;
+  if ((countRow?.c || 0) > 0) return;
+  const now = new Date().toISOString();
+  const defaults = [
+    { id: "pds_1", label: "Local City (0 - 5 km)", minKm: 0, maxKm: 5, fee: 30 },
+    { id: "pds_2", label: "Nearby Town (5 - 15 km)", minKm: 5.01, maxKm: 15, fee: 60 },
+    { id: "pds_3", label: "District Zone (15 - 35 km)", minKm: 15.01, maxKm: 35, fee: 100 },
+    { id: "pds_4", label: "Regional (35 - 100 km)", minKm: 35.01, maxKm: 100, fee: 150 },
+    { id: "pds_5", label: "State / National (100+ km)", minKm: 100.01, maxKm: 5000, fee: 220 },
+  ];
+  const stmt = db.prepare(`
+    INSERT INTO pin_delivery_slabs (id, label, min_km, max_km, fee, is_active, updated_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 1, 'System', ?, ?)
+  `);
+  for (const s of defaults) {
+    stmt.run(s.id, s.label, s.minKm, s.maxKm, s.fee, now, now);
+  }
+}
+
+export function estimatePinDistanceKm(storePin: string, customerPin: string): number {
+  const a = storePin.replace(/\D/g, "").slice(0, 6);
+  const b = customerPin.replace(/\D/g, "").slice(0, 6);
+  if (a.length < 6 || b.length < 6) return 25;
+  if (a === b) return 2;
+
+  const numA = parseInt(a, 10);
+  const numB = parseInt(b, 10);
+  const diff = Math.abs(numA - numB);
+
+  if (a.slice(0, 5) === b.slice(0, 5)) return Math.max(3, Math.min(8, 3 + (diff % 5)));
+  if (a.slice(0, 4) === b.slice(0, 4)) return Math.max(6, Math.min(18, 6 + Math.round((diff % 50) / 4)));
+  if (a.slice(0, 3) === b.slice(0, 3)) return Math.max(12, Math.min(42, 12 + Math.round((diff % 300) / 10)));
+  if (a.slice(0, 2) === b.slice(0, 2)) return Math.max(45, Math.min(140, 45 + Math.round((diff % 2000) / 20)));
+  if (a[0] === b[0]) return Math.max(120, Math.min(350, 120 + Math.round((diff % 10000) / 45)));
+  return Math.max(280, Math.min(1200, 280 + Math.round((diff % 50000) / 60)));
+}
+
+export const pinDeliveryRepo = {
+  listSlabs() {
+    ensureDefaultPinSlabs();
+    const db = getDatabase();
+    return db.prepare("SELECT * FROM pin_delivery_slabs ORDER BY min_km ASC").all() as any[];
+  },
+
+  upsertSlab(data: {
+    id?: string;
+    label: string;
+    minKm: number;
+    maxKm: number;
+    fee: number;
+    actor: string;
+  }) {
+    ensureDefaultPinSlabs();
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    if (data.id) {
+      db.prepare(`
+        UPDATE pin_delivery_slabs
+        SET label = ?, min_km = ?, max_km = ?, fee = ?, updated_by = ?, updated_at = ?
+        WHERE id = ?
+      `).run(data.label.trim(), data.minKm, data.maxKm, data.fee, data.actor, now, data.id);
+      return db.prepare("SELECT * FROM pin_delivery_slabs WHERE id = ?").get(data.id);
+    }
+    const id = "pds_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+    db.prepare(`
+      INSERT INTO pin_delivery_slabs (id, label, min_km, max_km, fee, is_active, updated_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
+    `).run(id, data.label.trim(), data.minKm, data.maxKm, data.fee, data.actor, now, now);
+    return db.prepare("SELECT * FROM pin_delivery_slabs WHERE id = ?").get(id);
+  },
+
+  deleteSlab(id: string) {
+    const db = getDatabase();
+    db.prepare("DELETE FROM pin_delivery_slabs WHERE id = ?").run(id);
+    return { success: true };
+  },
+
+  listOverrides() {
+    const db = getDatabase();
+    return db
+      .prepare("SELECT * FROM pin_distance_overrides ORDER BY updated_at DESC")
+      .all() as any[];
+  },
+
+  upsertOverride(data: {
+    storePin: string;
+    customerPin: string;
+    distanceKm: number;
+    customFee?: number | null;
+    actor: string;
+  }) {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const sPin = data.storePin.replace(/\D/g, "").slice(0, 6);
+    const cPin = data.customerPin.replace(/\D/g, "").slice(0, 6);
+    if (sPin.length !== 6 || cPin.length !== 6) {
+      throw new Error("Both Store PIN and Customer PIN must be 6 digits");
+    }
+    const existing = db
+      .prepare("SELECT id FROM pin_distance_overrides WHERE store_pin = ? AND customer_pin = ?")
+      .get(sPin, cPin) as any;
+    if (existing) {
+      db.prepare(`
+        UPDATE pin_distance_overrides
+        SET distance_km = ?, custom_fee = ?, updated_by = ?, updated_at = ?
+        WHERE id = ?
+      `).run(data.distanceKm, data.customFee ?? null, data.actor, now, existing.id);
+      return db.prepare("SELECT * FROM pin_distance_overrides WHERE id = ?").get(existing.id);
+    }
+    const id = "pdo_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+    db.prepare(`
+      INSERT INTO pin_distance_overrides (id, store_pin, customer_pin, distance_km, custom_fee, updated_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, sPin, cPin, data.distanceKm, data.customFee ?? null, data.actor, now, now);
+    return db.prepare("SELECT * FROM pin_distance_overrides WHERE id = ?").get(id);
+  },
+
+  deleteOverride(id: string) {
+    const db = getDatabase();
+    db.prepare("DELETE FROM pin_distance_overrides WHERE id = ?").run(id);
+    return { success: true };
+  },
+
+  calculateForCustomerPin(customerPin: string) {
+    ensureDefaultPinSlabs();
+    const db = getDatabase();
+    const cleanPin = customerPin.replace(/\D/g, "").slice(0, 6);
+    if (cleanPin.length !== 6) {
+      throw new Error("Customer PIN must be a 6-digit postal code");
+    }
+
+    const branches = retailBranchesRepo.getAll(false);
+    if (!branches || branches.length === 0) {
+      throw new Error("No active retail branches available");
+    }
+
+    const slabs = this.listSlabs();
+    const overrides = this.listOverrides();
+
+    let best: {
+      branch: any;
+      distanceKm: number;
+      deliveryFee: number;
+      slabLabel: string;
+      isOverride: boolean;
+    } | null = null;
+
+    for (const branch of branches) {
+      if (!branch) continue;
+      const storePin = String(branch.pinCode || "").replace(/\D/g, "").slice(0, 6);
+      const override = overrides.find(
+        (o: any) => o.store_pin === storePin && o.customer_pin === cleanPin
+      );
+      const distanceKm = override
+        ? Number(override.distance_km)
+        : estimatePinDistanceKm(storePin, cleanPin);
+
+      const matchedSlab =
+        slabs.find((s: any) => distanceKm >= Number(s.min_km) && distanceKm <= Number(s.max_km)) ||
+        slabs[slabs.length - 1];
+
+      const deliveryFee =
+        override && override.custom_fee !== null && override.custom_fee !== undefined
+          ? Number(override.custom_fee)
+          : Number(matchedSlab?.fee || 0);
+
+      const slabLabel = override
+        ? `Pin Override (${distanceKm} km)`
+        : matchedSlab?.label || `${distanceKm} km`;
+
+      if (!best || distanceKm < best.distanceKm) {
+        best = {
+          branch,
+          distanceKm,
+          deliveryFee,
+          slabLabel,
+          isOverride: Boolean(override),
+        };
+      }
+    }
+
+    return best!;
   },
 };

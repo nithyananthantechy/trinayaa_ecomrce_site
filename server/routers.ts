@@ -9,11 +9,49 @@ import * as db from "./db";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import crypto from "node:crypto";
+import { createRemoteJWKSet, jwtVerify } from "jose";
 import { checkRateLimit, resetRateLimit } from "./rateLimit";
 import { generateAiProductImage, assignAiImageToProduct } from "./aiImage";
 import { processCustomerQuery } from "./customerAssistant";
 import { normalizeIndianPhone, isValidIndianPhone, generateSecureOtp, hashOtp, sendOtpSms } from "./smsService";
 import { sanitizeHtml } from "./sanitize";
+import { invokeLLM } from "./_core/llm";
+import {
+  buildCustomRetailTheme,
+  colorDistance,
+  generateUniqueElegantTheme,
+  getRetailTheme,
+  isValidHexColor,
+} from "@shared/retailThemes";
+
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || "trinayaa-b6b4f";
+const FIREBASE_JWKS = createRemoteJWKSet(
+  new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com")
+);
+
+async function verifyFirebasePhoneToken(idToken: string, expectedNormalizedPhone: string) {
+  let payload: any;
+  try {
+    const verified = await jwtVerify(idToken, FIREBASE_JWKS, {
+      issuer: `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`,
+      audience: FIREBASE_PROJECT_ID,
+    });
+    payload = verified.payload;
+  } catch {
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: "Invalid or expired Firebase phone verification token.",
+    });
+  }
+
+  const tokenPhone = normalizeIndianPhone(String(payload?.phone_number || ""));
+  if (!tokenPhone || tokenPhone !== expectedNormalizedPhone) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Phone number does not match verified Firebase credential.",
+    });
+  }
+}
 
 // In-memory duplicate submission cache for B2B enquiries (60s cooldown)
 const recentEnquiriesStore = new Map<string, number>();
@@ -240,7 +278,7 @@ export const appRouter = router({
           });
         }
 
-        const valid = db.verifyPassword(input.password, user.passwordHash);
+        const valid = await db.verifyPasswordAsync(input.password, user.passwordHash);
         if (!valid) {
           throw new TRPCError({
             code: "UNAUTHORIZED",
@@ -291,6 +329,7 @@ export const appRouter = router({
       .input(
         z.object({
           phone: z.string(),
+          idToken: z.string().min(20, "Firebase verification token required"),
           name: z.string().optional(),
           guestToken: z.string().optional(),
         })
@@ -303,6 +342,8 @@ export const appRouter = router({
             message: "Invalid phone number",
           });
         }
+
+        await verifyFirebasePhoneToken(input.idToken, normalized);
 
         let user = db.usersRepo.getByPhone(normalized);
         if (!user) {
@@ -356,6 +397,7 @@ export const appRouter = router({
             name: z.string().min(2, "Name must be at least 2 characters"),
             email: z.string().email("Please enter a valid email address"),
             phone: z.string(),
+            idToken: z.string().min(20, "Firebase verification token required"),
             password: z.string().min(6, "Password must be at least 6 characters"),
             confirmPassword: z.string().optional(),
             guestToken: z.string().optional(),
@@ -367,6 +409,13 @@ export const appRouter = router({
       )
       .mutation(async ({ input, ctx }) => {
         const normPhone = normalizeIndianPhone(input.phone);
+        if (!isValidIndianPhone(normPhone)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Invalid phone number",
+          });
+        }
+        await verifyFirebasePhoneToken(input.idToken, normPhone);
         const existingEmail = db.usersRepo.getByEmail(input.email);
         if (existingEmail) {
           throw new TRPCError({
@@ -602,6 +651,16 @@ export const appRouter = router({
         })
       )
       .mutation(async ({ input, ctx }) => {
+        const clientIp = (ctx.req?.headers?.["x-forwarded-for"] as string) || ctx.req?.socket?.remoteAddress || "ip_anon";
+        const rateKey = `admin_login_${clientIp}_${input.email.toLowerCase()}`;
+        const rateCheck = checkRateLimit(rateKey, 5, 15 * 60 * 1000);
+        if (!rateCheck.allowed) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message: "Too many failed admin login attempts. Please wait 15 minutes and try again.",
+          });
+        }
+
         const user = db.usersRepo.getByEmail(input.email);
         if (!user) {
           throw new TRPCError({
@@ -610,7 +669,7 @@ export const appRouter = router({
           });
         }
 
-        const valid = db.verifyPassword(input.password, user.passwordHash);
+        const valid = await db.verifyPasswordAsync(input.password, user.passwordHash);
         if (!valid) {
           throw new TRPCError({
             code: "UNAUTHORIZED",
@@ -625,6 +684,8 @@ export const appRouter = router({
             message: "Access denied. Administrator privileges required.",
           });
         }
+
+        resetRateLimit(rateKey);
 
         // Issue session JWT
         const token = await sdk.signSession({
@@ -658,6 +719,16 @@ export const appRouter = router({
         })
       )
       .mutation(async ({ input, ctx }) => {
+        const clientIp = (ctx.req?.headers?.["x-forwarded-for"] as string) || ctx.req?.socket?.remoteAddress || "ip_anon";
+        const rateKey = `retail_login_${clientIp}_${input.email.toLowerCase()}`;
+        const rateCheck = checkRateLimit(rateKey, 5, 15 * 60 * 1000);
+        if (!rateCheck.allowed) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message: "Too many failed retail login attempts. Please wait 15 minutes and try again.",
+          });
+        }
+
         let user: any = null;
         if (input.email.includes("@")) {
           user = db.usersRepo.getByEmail(input.email);
@@ -679,13 +750,15 @@ export const appRouter = router({
           });
         }
 
-        const valid = db.verifyPassword(input.password, user.passwordHash);
+        const valid = await db.verifyPasswordAsync(input.password, user.passwordHash);
         if (!valid) {
           throw new TRPCError({
             code: "UNAUTHORIZED",
             message: "Invalid credentials.",
           });
         }
+
+        resetRateLimit(rateKey);
 
         const role = (user.role || "").toUpperCase();
         if (role !== "RETAIL_SHOP_HANDLER" && role !== "SUPER_ADMIN") {
@@ -1824,8 +1897,16 @@ addresses: router({
           .update(`${input.razorpayOrderId}|${input.razorpayPaymentId}`)
           .digest("hex");
 
-        const isTestEnv = secret.includes("placeholder") || secret.includes("PLACEHOLDER") || process.env.NODE_ENV !== "production";
-        const verified = isTestEnv || input.razorpaySignature === expectedSignature;
+        const sigBuf = Buffer.from(input.razorpaySignature, "utf8");
+        const expBuf = Buffer.from(expectedSignature, "utf8");
+        const signatureMatches = sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+
+        const isDevSimulationAllowed =
+          process.env.NODE_ENV !== "production" &&
+          (secret.includes("placeholder") ||
+            secret.includes("PLACEHOLDER") ||
+            input.razorpaySignature === "simulated_valid_test_signature");
+        const verified = isDevSimulationAllowed || signatureMatches;
 
         if (!verified) {
           // Log failed payment attempt
@@ -3309,6 +3390,7 @@ addresses: router({
               pinCode: z.string().min(6),
               phone: z.string().min(10),
               email: z.string().email().optional(),
+              themeKey: z.string().optional(),
             })
           )
           .mutation(async ({ input, ctx }) => {
@@ -3331,6 +3413,7 @@ addresses: router({
               pinCode: z.string().optional(),
               phone: z.string().optional(),
               email: z.string().optional(),
+              themeKey: z.string().optional(),
               isActive: z.number().optional(),
             })
           )
@@ -3356,6 +3439,57 @@ addresses: router({
             );
             return result;
           }),
+        generateUniqueTheme: superAdminProcedure
+          .input(z.object({ seedOffset: z.number().int().min(0).optional().default(0) }).optional())
+          .mutation(async ({ input }) => {
+            const branches = db.retailBranchesRepo.getAll(true);
+            const usedPrimaries = branches.map((b: any) => getRetailTheme(b?.themeKey, b?.code).primary);
+            const offset = input?.seedOffset || 0;
+
+            try {
+              const llmResp = await invokeLLM({
+                messages: [
+                  {
+                    role: "system",
+                    content:
+                      "You are a senior UI brand designer. Return ONLY compact JSON with keys: primary, secondary, dark, label. Colors must be 6-digit hex codes (#RRGGBB). Create a neat, subtle, refined, elegant, high-contrast retail POS dashboard palette (muted deep primary so white text is crisp, soft warm secondary accent, charcoal dark). Never repeat any hex from the used list.",
+                  },
+                  {
+                    role: "user",
+                    content: `Already used primary hex colors (${usedPrimaries.length} branches): ${usedPrimaries.join(", ")}. Generate 1 new unique subtle elegant palette (variation #${offset + 1}).`,
+                  },
+                ],
+                maxTokens: 160,
+              });
+
+              const rawText = String(llmResp?.choices?.[0]?.message?.content || "").trim();
+              const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+              if (jsonMatch) {
+                const parsed = JSON.parse(jsonMatch[0]);
+                if (
+                  isValidHexColor(parsed.primary || "") &&
+                  isValidHexColor(parsed.secondary || "")
+                ) {
+                  const candidatePrimary = parsed.primary.toUpperCase();
+                  const isDistinct = usedPrimaries.every(
+                    (used: string) => colorDistance(candidatePrimary, used) >= 42
+                  );
+                  if (isDistinct) {
+                    return buildCustomRetailTheme({
+                      primary: candidatePrimary,
+                      secondary: parsed.secondary,
+                      dark: isValidHexColor(parsed.dark || "") ? parsed.dark : "#1F2124",
+                      label: parsed.label || "AI Curated Elegant Palette",
+                    });
+                  }
+                }
+              }
+            } catch {
+              // Fall back cleanly to deterministic golden-angle subtle color generator
+            }
+
+            return generateUniqueElegantTheme(branches, offset);
+          }),
       }),
 
       handlers: router({
@@ -3363,6 +3497,222 @@ addresses: router({
           .input(z.object({ branchId: z.string().optional() }).optional())
           .query(async ({ input }) => {
             return db.usersRepo.listRetailHandlers(input?.branchId);
+          }),
+      }),
+
+      docs: router({
+        listDocs: adminProcedure.query(async () => {
+          return db.retailDocsRepo.listAllForAdmin();
+        }),
+        saveDoc: adminProcedure
+          .input(
+            z.object({
+              id: z.string().optional(),
+              title: z.string().trim().min(2).max(200),
+              docType: z.string().trim().max(60).optional().default("AGREEMENT"),
+              description: z.string().trim().max(500).optional(),
+              content: z.string().trim().min(5),
+              fileUrl: z.string().nullable().optional(),
+              isActive: z.boolean().optional().default(true),
+            })
+          )
+          .mutation(async ({ input, ctx }) => {
+            const doc = db.retailDocsRepo.saveDoc({
+              ...input,
+              actor: ctx.user.name || "Admin",
+            });
+            db.auditLogsRepo.log(
+              ctx.user.name || "Admin",
+              "RETAIL_DOC_SAVED",
+              `Saved retail agreement document "${doc?.title}"`
+            );
+            return doc;
+          }),
+        deleteDoc: adminProcedure
+          .input(z.object({ id: z.string() }))
+          .mutation(async ({ input, ctx }) => {
+            db.retailDocsRepo.deleteDoc(input.id);
+            db.auditLogsRepo.log(
+              ctx.user.name || "Admin",
+              "RETAIL_DOC_DELETED",
+              `Deleted retail agreement document ${input.id}`
+            );
+            return { success: true };
+          }),
+        listRequests: adminProcedure.query(async () => {
+          return db.retailDocsRepo.listAllRequestsForAdmin();
+        }),
+        allocateAccess: adminProcedure
+          .input(
+            z.object({
+              requestId: z.string(),
+              docId: z.string(),
+              allocatedMinutes: z.number().int().min(1).max(43200),
+              adminNotes: z.string().max(500).optional(),
+            })
+          )
+          .mutation(async ({ input, ctx }) => {
+            try {
+              const updated = db.retailDocsRepo.allocateAccess({
+                requestId: input.requestId,
+                docId: input.docId,
+                allocatedMinutes: input.allocatedMinutes,
+                approvedBy: ctx.user.name || "Admin",
+                adminNotes: input.adminNotes,
+              });
+              db.auditLogsRepo.log(
+                ctx.user.name || "Admin",
+                "RETAIL_DOC_ALLOCATED",
+                `Allocated ${input.allocatedMinutes} mins view-only access for request ${input.requestId} (${updated?.branchCode})`
+              );
+              return updated;
+            } catch (err: any) {
+              throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+            }
+          }),
+        revokeAccess: adminProcedure
+          .input(
+            z.object({
+              requestId: z.string(),
+              status: z.enum(["REVOKED", "REJECTED"]).default("REVOKED"),
+              adminNotes: z.string().max(500).optional(),
+            })
+          )
+          .mutation(async ({ input, ctx }) => {
+            try {
+              const updated = db.retailDocsRepo.revokeOrReject(
+                input.requestId,
+                input.status,
+                ctx.user.name || "Admin",
+                input.adminNotes
+              );
+              db.auditLogsRepo.log(
+                ctx.user.name || "Admin",
+                "RETAIL_DOC_REVOKED",
+                `Set retail doc request ${input.requestId} to ${input.status}`
+              );
+              return updated;
+            } catch (err: any) {
+              throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+            }
+          }),
+      }),
+
+      payables: router({
+        overview: adminProcedure
+          .input(z.object({ branchId: z.string().optional() }).optional())
+          .query(async ({ input }) => {
+            return db.retailPayablesRepo.getOverview(input?.branchId);
+          }),
+
+        upsertPayable: adminProcedure
+          .input(
+            z.object({
+              id: z.string().optional(),
+              branchId: z.string().min(1, "Branch is required"),
+              vendorName: z.string().trim().min(2).max(160),
+              billNumber: z.string().trim().max(80).optional(),
+              category: z.string().trim().max(40).optional().default("SUPPLIER"),
+              totalAmount: z.number().min(1),
+              dueDate: z.string().min(8),
+              notes: z.string().trim().max(400).optional(),
+            })
+          )
+          .mutation(async ({ input, ctx }) => {
+            return db.retailPayablesRepo.upsertPayable({
+              ...input,
+              actor: ctx.user.name || "Admin",
+            });
+          }),
+
+        payPayable: adminProcedure
+          .input(
+            z.object({
+              id: z.string(),
+              amount: z.number().min(1, "Payment amount must be greater than 0"),
+              paymentMethod: z.enum(["CASH", "UPI", "BANK_TRANSFER", "CARD"]),
+              paymentReference: z.string().max(120).optional(),
+            })
+          )
+          .mutation(async ({ input, ctx }) => {
+            const updated = db.retailPayablesRepo.recordPayablePayment({
+              id: input.id,
+              amount: input.amount,
+              paymentMethod: input.paymentMethod,
+              paymentReference: input.paymentReference,
+              paidBy: ctx.user.name || "Admin",
+            });
+            db.auditLogsRepo.log(
+              ctx.user.name || "Admin",
+              "ADMIN_PAYABLE_PAID",
+              `Admin paid ₹${input.amount} towards ${updated?.vendorName} (${updated?.branchCode}) via ${input.paymentMethod}`
+            );
+            return updated;
+          }),
+
+        collectReceivable: adminProcedure
+          .input(
+            z.object({
+              saleId: z.string(),
+              amount: z.number().min(1),
+            })
+          )
+          .mutation(async ({ input, ctx }) => {
+            return db.retailPayablesRepo.recordReceivablePayment({
+              saleId: input.saleId,
+              amount: input.amount,
+              actor: ctx.user.name || "Admin",
+            });
+          }),
+      }),
+
+      pinDelivery: router({
+        getConfig: adminProcedure.query(async () => {
+          return {
+            slabs: db.pinDeliveryRepo.listSlabs(),
+            overrides: db.pinDeliveryRepo.listOverrides(),
+          };
+        }),
+        upsertSlab: adminProcedure
+          .input(
+            z.object({
+              id: z.string().optional(),
+              label: z.string().trim().min(2).max(120),
+              minKm: z.number().min(0),
+              maxKm: z.number().min(0),
+              fee: z.number().min(0),
+            })
+          )
+          .mutation(async ({ input, ctx }) => {
+            return db.pinDeliveryRepo.upsertSlab({
+              ...input,
+              actor: ctx.user.name || "Admin",
+            });
+          }),
+        deleteSlab: adminProcedure
+          .input(z.object({ id: z.string() }))
+          .mutation(async ({ input }) => {
+            return db.pinDeliveryRepo.deleteSlab(input.id);
+          }),
+        upsertOverride: adminProcedure
+          .input(
+            z.object({
+              storePin: z.string().min(6),
+              customerPin: z.string().min(6),
+              distanceKm: z.number().min(0),
+              customFee: z.number().min(0).nullable().optional(),
+            })
+          )
+          .mutation(async ({ input, ctx }) => {
+            return db.pinDeliveryRepo.upsertOverride({
+              ...input,
+              actor: ctx.user.name || "Admin",
+            });
+          }),
+        deleteOverride: adminProcedure
+          .input(z.object({ id: z.string() }))
+          .mutation(async ({ input }) => {
+            return db.pinDeliveryRepo.deleteOverride(input.id);
           }),
       }),
 
@@ -4103,7 +4453,13 @@ addresses: router({
           discountAmount: z.number().min(0).optional().default(0),
           discountReason: z.string().optional(),
           taxAmount: z.number().min(0).optional().default(0),
+          deliveryFee: z.number().min(0).optional().default(0),
+          customerPin: z.string().optional(),
+          distanceKm: z.number().min(0).optional(),
+          branchId: z.string().optional(),
           paymentMethod: z.enum(["CASH", "UPI", "CARD"]),
+          saleType: z.enum(["ON_STORE", "CREDIT"]).optional().default("ON_STORE"),
+          creditDueDate: z.string().optional(),
           notes: z.string().optional(),
           items: z.array(
             z.object({
@@ -4118,7 +4474,7 @@ addresses: router({
       )
       .mutation(async ({ input, ctx }) => {
         const user = db.usersRepo.getById(String(ctx.user.id));
-        const branchId = resolveRetailBranchId(user);
+        const branchId = resolveRetailBranchId(user, input.branchId);
 
         try {
           const sale = db.retailSalesRepo.processSale(
@@ -4132,7 +4488,12 @@ addresses: router({
               discountAmount: input.discountAmount,
               discountReason: input.discountReason,
               taxAmount: input.taxAmount,
+              deliveryFee: input.deliveryFee,
+              customerPin: input.customerPin,
+              distanceKm: input.distanceKm,
               paymentMethod: input.paymentMethod,
+              saleType: input.saleType,
+              creditDueDate: input.creditDueDate,
               notes: input.notes,
             },
             input.items
@@ -4374,6 +4735,192 @@ addresses: router({
 
         return result;
       }),
+
+    // ==========================================
+    // RETAIL DIRECTORY (CONTACTS & STORE DOCS)
+    // ==========================================
+    directory: router({
+      listContacts: retailProcedure
+        .input(z.object({ category: z.string().optional(), branchId: z.string().optional() }).optional())
+        .query(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const branchId = resolveRetailBranchId(user, input?.branchId);
+          return db.retailDirectoryRepo.listByBranch(branchId, input?.category);
+        }),
+
+      createContact: retailProcedure
+        .input(
+          z.object({
+            category: z.enum([
+              "CLIENT",
+              "EVERY_NUMBER",
+              "MANAGER",
+              "SHOP_OWNER",
+              "LINEMAN",
+              "MEDICAL",
+              "FIRE_STATION",
+            ]),
+            name: z.string().trim().min(1, "Contact name is required").max(120),
+            phone: z.string().trim().min(3, "Phone number is required").max(40),
+            notes: z.string().trim().max(300).optional(),
+            branchId: z.string().optional(),
+          })
+        )
+        .mutation(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const branchId = resolveRetailBranchId(user, input.branchId);
+          return db.retailDirectoryRepo.create({
+            branchId,
+            category: input.category,
+            name: input.name,
+            phone: input.phone,
+            notes: input.notes,
+            createdBy: ctx.user.name || "Retail Staff",
+          });
+        }),
+
+      deleteContact: retailProcedure
+        .input(z.object({ id: z.string(), branchId: z.string().optional() }))
+        .mutation(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const branchId = resolveRetailBranchId(user, input.branchId);
+          return db.retailDirectoryRepo.delete(input.id, branchId);
+        }),
+    }),
+
+    docs: router({
+      listCatalog: retailProcedure.query(async () => {
+        return db.retailDocsRepo.listCatalogForRetail();
+      }),
+
+      listMyRequests: retailProcedure
+        .input(z.object({ branchId: z.string().optional() }).optional())
+        .query(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const branchId = resolveRetailBranchId(user, input?.branchId);
+          return db.retailDocsRepo.listRequestsByBranch(branchId);
+        }),
+
+      requestAccess: retailProcedure
+        .input(
+          z.object({
+            docId: z.string().optional(),
+            requestedDocTitle: z.string().trim().min(2, "Document title is required").max(200),
+            reason: z.string().trim().max(500).optional(),
+            branchId: z.string().optional(),
+          })
+        )
+        .mutation(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const branchId = resolveRetailBranchId(user, input.branchId);
+          const branch = db.retailBranchesRepo.getById(branchId);
+          const req = db.retailDocsRepo.createRequest({
+            branchId,
+            branchName: branch?.name || "Retail Branch",
+            branchCode: branch?.code || "BRANCH",
+            docId: input.docId,
+            requestedDocTitle: input.requestedDocTitle,
+            reason: input.reason,
+            requestedBy: ctx.user.name || "Retail Staff",
+          });
+          db.auditLogsRepo.log(
+            ctx.user.name || "Retail Staff",
+            "RETAIL_DOC_REQUESTED",
+            `Branch ${branch?.code || branchId} requested view-only access to "${input.requestedDocTitle}"`
+          );
+          return req;
+        }),
+
+      viewDocument: retailProcedure
+        .input(z.object({ requestId: z.string(), branchId: z.string().optional() }))
+        .query(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const branchId = resolveRetailBranchId(user, input.branchId);
+          try {
+            return db.retailDocsRepo.viewAllocatedDocument(input.requestId, branchId);
+          } catch (err: any) {
+            throw new TRPCError({ code: "FORBIDDEN", message: err.message });
+          }
+        }),
+    }),
+
+    // ==========================================
+    // RETAIL PAYABLES & CREDIT RECEIVABLES
+    // ==========================================
+    payables: router({
+      overview: retailProcedure
+        .input(z.object({ branchId: z.string().optional() }).optional())
+        .query(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const branchId = resolveRetailBranchId(user, input?.branchId);
+          return db.retailPayablesRepo.getOverview(branchId);
+        }),
+
+      upsertPayable: retailProcedure
+        .input(
+          z.object({
+            id: z.string().optional(),
+            vendorName: z.string().trim().min(2, "Vendor / Party name is required").max(160),
+            billNumber: z.string().trim().max(80).optional(),
+            category: z.string().trim().max(40).optional().default("SUPPLIER"),
+            totalAmount: z.number().min(1, "Amount must be greater than 0"),
+            dueDate: z.string().min(8, "Due date is required"),
+            notes: z.string().trim().max(400).optional(),
+            branchId: z.string().optional(),
+          })
+        )
+        .mutation(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const branchId = resolveRetailBranchId(user, input.branchId);
+          const bill = db.retailPayablesRepo.upsertPayable({
+            id: input.id,
+            branchId,
+            vendorName: input.vendorName,
+            billNumber: input.billNumber,
+            category: input.category,
+            totalAmount: input.totalAmount,
+            dueDate: input.dueDate,
+            notes: input.notes,
+            actor: ctx.user.name || "Retail Manager",
+          });
+          db.auditLogsRepo.log(
+            ctx.user.name || "Retail Manager",
+            "RETAIL_PAYABLE_UPDATED",
+            `Updated payable bill for ${input.vendorName} (₹${input.totalAmount}, due ${input.dueDate})`
+          );
+          return bill;
+        }),
+
+      recordReceivablePayment: retailProcedure
+        .input(
+          z.object({
+            saleId: z.string(),
+            amount: z.number().min(1, "Payment amount must be greater than 0"),
+          })
+        )
+        .mutation(async ({ input, ctx }) => {
+          return db.retailPayablesRepo.recordReceivablePayment({
+            saleId: input.saleId,
+            amount: input.amount,
+            actor: ctx.user.name || "Retail Manager",
+          });
+        }),
+    }),
+
+    pinDelivery: router({
+      calculate: retailProcedure
+        .input(z.object({ customerPin: z.string() }))
+        .query(async ({ input }) => {
+          try {
+            return db.pinDeliveryRepo.calculateForCustomerPin(input.customerPin);
+          } catch (err: any) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+          }
+        }),
+      listSlabs: retailProcedure.query(async () => {
+        return db.pinDeliveryRepo.listSlabs();
+      }),
+    }),
   }),
 
   // ==========================================

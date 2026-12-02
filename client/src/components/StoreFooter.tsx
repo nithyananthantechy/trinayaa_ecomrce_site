@@ -33,7 +33,7 @@ export default function StoreFooter() {
               className="text-left cursor-pointer inline-flex items-center group focus:outline-none"
               title="TRINAYAA Home"
             >
-              <BrandMark />
+              <BrandMark dark />
             </button>
 
             {/* Registered Entity & Location */}
@@ -86,7 +86,7 @@ export default function StoreFooter() {
 
           {/* Column 2: Quick Links */}
           <div className="lg:border-l lg:border-[#123D28]/25 lg:pl-6">
-            <h4 className="font-serif font-bold text-[13px] sm:text-sm tracking-wider uppercase text-[#123D28] mb-3.5">
+            <h4 className="font-serif font-extrabold text-[13px] sm:text-sm tracking-wider uppercase text-[#04140C] mb-3.5">
               QUICK LINKS
             </h4>
             <ul className="space-y-2 text-[13px] text-[#0B2D1D] font-medium">
@@ -143,7 +143,7 @@ export default function StoreFooter() {
 
           {/* Column 3: Useful Policies */}
           <div className="lg:border-l lg:border-[#123D28]/25 lg:pl-6">
-            <h4 className="font-serif font-bold text-[13px] sm:text-sm tracking-wider uppercase text-[#123D28] mb-3.5">
+            <h4 className="font-serif font-extrabold text-[13px] sm:text-sm tracking-wider uppercase text-[#04140C] mb-3.5">
               USEFUL POLICIES
             </h4>
             <ul className="space-y-2 text-[13px] text-[#0B2D1D] font-medium">
@@ -192,7 +192,7 @@ export default function StoreFooter() {
 
           {/* Column 4: Contact Us */}
           <div className="lg:border-l lg:border-[#123D28]/25 lg:pl-6">
-            <h4 className="font-serif font-bold text-[13px] sm:text-sm tracking-wider uppercase text-[#123D28] mb-3.5">
+            <h4 className="font-serif font-extrabold text-[13px] sm:text-sm tracking-wider uppercase text-[#04140C] mb-3.5">
               CONTACT US
             </h4>
             <div className="space-y-3 text-[13px] text-[#0B2D1D]">

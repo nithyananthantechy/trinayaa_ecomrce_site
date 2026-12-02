@@ -62,7 +62,10 @@ import AdminUsersTab from "./AdminUsersTab";
 import RetailOpsTab from "./RetailOpsTab";
 import RetailFinanceTab from "./RetailFinanceTab";
 import SubscriptionsAdminTab from "./SubscriptionsAdminTab";
-import { Award, Repeat } from "lucide-react";
+import RetailDocsAdminTab from "./RetailDocsAdminTab";
+import PayablesAdminTab from "./PayablesAdminTab";
+import DeliveryRatesAdminTab from "./DeliveryRatesAdminTab";
+import { Award, Repeat, Receipt, Truck } from "lucide-react";
 
 type AdminTab =
   | "overview"
@@ -82,9 +85,12 @@ type AdminTab =
   | "certificates"
   | "content"
   | "settings"
+  | "retail_docs"
+  | "delivery_rates"
   | "admins"
   | "retail_ops"
   | "retail_finance"
+  | "payables"
   | "telegram"
   | "ai_image";
 
@@ -111,7 +117,10 @@ export default function AdminDashboard() {
     if (location.startsWith("/admin/content")) return "content";
     if (location.startsWith("/admin/settings")) return "settings";
     if (location.startsWith("/admin/admins") || location.startsWith("/admin/users")) return "admins";
+    if (location.startsWith("/admin/retail-docs") || location.startsWith("/admin/retail_docs")) return "retail_docs";
+    if (location.startsWith("/admin/delivery-rates") || location.startsWith("/admin/delivery_rates")) return "delivery_rates";
     if (location.startsWith("/admin/retail-finance") || location.startsWith("/admin/finance") || location.startsWith("/admin/retail_finance")) return "retail_finance";
+    if (location.startsWith("/admin/payables")) return "payables";
     if (location.startsWith("/admin/retail") || location.startsWith("/admin/branches")) return "retail_ops";
     if (location.startsWith("/admin/telegram")) return "telegram";
     if (location.startsWith("/admin/ai_image") || location.startsWith("/admin/generate-image") || location.startsWith("/admin/ai-image")) return "ai_image";
@@ -125,6 +134,10 @@ export default function AdminDashboard() {
       setLocation("/admin/retail");
     } else if (tab === "retail_finance") {
       setLocation("/admin/retail-finance");
+    } else if (tab === "retail_docs") {
+      setLocation("/admin/retail-docs");
+    } else if (tab === "delivery_rates") {
+      setLocation("/admin/delivery-rates");
     } else {
       setLocation(`/admin/${tab}`);
     }
@@ -686,6 +699,7 @@ export default function AdminDashboard() {
         { id: "orders" as AdminTab, label: "Orders", icon: ShoppingBag },
         { id: "subscriptions" as AdminTab, label: "Subscriptions", icon: Repeat },
         { id: "retail_finance" as AdminTab, label: "Branch Finance & Quotas", icon: Wallet, badge: "₹" },
+        { id: "payables" as AdminTab, label: "Payables & Receivables", icon: Receipt },
         { id: "offers" as AdminTab, label: "Festival Offers", icon: Tag },
         { id: "import" as AdminTab, label: "Bulk Import / Export", icon: FileSpreadsheet },
       ],
@@ -707,6 +721,8 @@ export default function AdminDashboard() {
         { id: "certificates" as AdminTab, label: "Certificates", icon: Award },
         { id: "content" as AdminTab, label: "Store Content", icon: FileText },
         { id: "settings" as AdminTab, label: "Store Settings", icon: Settings },
+        { id: "retail_docs" as AdminTab, label: "Retail Store Docs", icon: ShieldCheck },
+        { id: "delivery_rates" as AdminTab, label: "Pin-to-Pin Delivery", icon: Truck },
         { id: "admins" as AdminTab, label: "Admin Users", icon: ShieldCheck },
       ],
     },
@@ -736,6 +752,8 @@ export default function AdminDashboard() {
         return { group: "Store Management", title: "Recurring Botanical Subscriptions" };
       case "retail_finance":
         return { group: "Store Management", title: "Branch Finance, Quotas & Cash Flow" };
+      case "payables":
+        return { group: "Store Management", title: "Payables, Receivables & Due-Day Payments" };
       case "offers":
         return { group: "Store Management", title: "Festival Offers & Banners" };
       case "import":
@@ -758,6 +776,10 @@ export default function AdminDashboard() {
         return { group: "Content & Settings", title: "Storefront Content" };
       case "settings":
         return { group: "Content & Settings", title: "Store Settings & Social Links" };
+      case "retail_docs":
+        return { group: "Content & Settings", title: "Retail Store Docs & Permissions" };
+      case "delivery_rates":
+        return { group: "Content & Settings", title: "Pin-to-Pin Distance Delivery Pricing" };
       case "admins":
         return { group: "Content & Settings", title: "Administrator Accounts & Staff Roles" };
       case "retail_ops":
@@ -1314,15 +1336,162 @@ export default function AdminDashboard() {
                   </select>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="w-full sm:w-[236px] flex flex-col gap-2 shrink-0">
                   <button
                     onClick={() => {
                       setIsAddingProduct(true);
                     }}
-                    className="dark-button text-xs py-2 px-4"
+                    className="dark-button text-xs py-2 px-4 w-full justify-center"
                   >
                     <Plus size={15} /> Add New Product
                   </button>
+
+                  <div className="grid grid-cols-2 gap-2 w-full">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rows = filteredProducts;
+                        if (rows.length === 0) {
+                          toast.error("No products available to export");
+                          return;
+                        }
+                        const escapeCsv = (val: unknown) => {
+                          const s = String(val ?? "");
+                          return `"${s.replace(/"/g, '""')}"`;
+                        };
+                        const headers = [
+                          "SKU",
+                          "Product Name (EN)",
+                          "Product Name (TA)",
+                          "Category",
+                          "Product Type",
+                          "Selling Price (INR)",
+                          "MRP (INR)",
+                          "Stock",
+                          "Stock Availability",
+                          "COD Allowed",
+                          "Status",
+                          "Updated At",
+                        ];
+                        const csvLines = [
+                          headers.map(escapeCsv).join(","),
+                          ...rows.map((p: any) =>
+                            [
+                              p.sku,
+                              p.nameEn,
+                              p.nameTa,
+                              p.categoryName || p.category,
+                              p.productType,
+                              p.sellingPrice,
+                              p.mrp,
+                              p.stock,
+                              p.stockAvailability,
+                              p.codAllowed ? "Yes" : "No",
+                              p.status,
+                              p.updatedAt ? new Date(p.updatedAt).toLocaleString() : "",
+                            ]
+                              .map(escapeCsv)
+                              .join(",")
+                          ),
+                        ];
+                        const blob = new Blob(["\uFEFF" + csvLines.join("\r\n")], {
+                          type: "text/csv;charset=utf-8;",
+                        });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `trinayaa-products-${new Date().toISOString().slice(0, 10)}.csv`;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        URL.revokeObjectURL(url);
+                        toast.success(`Exported ${rows.length} products to Excel (.csv)`);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[#123D28]/30 bg-[#FAF8F2] hover:bg-[#123D28] text-[#123D28] hover:text-white text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap w-full"
+                      title="Download latest products list as Excel (.csv)"
+                    >
+                      <FileSpreadsheet size={13} /> Export Excel
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rows = filteredProducts;
+                        if (rows.length === 0) {
+                          toast.error("No products available to export");
+                          return;
+                        }
+                        const escHtml = (val: unknown) =>
+                          String(val ?? "")
+                            .replace(/&/g, "&amp;")
+                            .replace(/</g, "&lt;")
+                            .replace(/>/g, "&gt;");
+                        const printWin = window.open("", "_blank", "width=1024,height=768");
+                        if (!printWin) {
+                          toast.error("Please allow pop-ups to export PDF");
+                          return;
+                        }
+                        const tableRowsHtml = rows
+                          .map(
+                            (p: any, idx: number) => `
+                              <tr>
+                                <td>${idx + 1}</td>
+                                <td style="font-family:monospace;font-weight:700;">${escHtml(p.sku)}</td>
+                                <td><strong>${escHtml(p.nameEn)}</strong><br/><span style="color:#64748B;font-size:11px;">${escHtml(p.nameTa)}</span></td>
+                                <td>${escHtml(p.categoryName || p.category)}</td>
+                                <td style="text-align:right;">₹${Number(p.sellingPrice || 0).toLocaleString("en-IN")}</td>
+                                <td style="text-align:right;">₹${Number(p.mrp || 0).toLocaleString("en-IN")}</td>
+                                <td style="text-align:right;font-weight:700;">${Number(p.stock || 0)}</td>
+                                <td>${p.codAllowed ? "Yes" : "No"}</td>
+                                <td>${escHtml(p.status)}</td>
+                              </tr>`
+                          )
+                          .join("");
+                        printWin.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>TRINAYAA Products Catalogue Export</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 24px; color: #0F172A; }
+    .hdr { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:2px solid #123D28; padding-bottom:10px; margin-bottom:16px; }
+    h1 { margin:0; font-size:20px; color:#123D28; }
+    .meta { font-size:11px; color:#64748B; }
+    table { width:100%; border-collapse:collapse; font-size:12px; }
+    th, td { border:1px solid #CBD5E1; padding:7px 8px; text-align:left; vertical-align:top; }
+    th { background:#FAF8F2; color:#123D28; font-size:11px; text-transform:uppercase; }
+    @media print { body { padding: 8px; } }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div>
+      <h1>TRINAYAA ENTERPRISES — Products Catalogue</h1>
+      <div class="meta">Latest live product catalogue including all edits &amp; stock updates (${rows.length} items)</div>
+    </div>
+    <div class="meta">Exported: ${escHtml(new Date().toLocaleString())}</div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>SKU</th><th>Product Name</th><th>Category</th><th style="text-align:right;">Selling Price</th><th style="text-align:right;">MRP</th><th style="text-align:right;">Stock</th><th>COD</th><th>Status</th>
+      </tr>
+    </thead>
+    <tbody>${tableRowsHtml}</tbody>
+  </table>
+</body>
+</html>`);
+                        printWin.document.close();
+                        printWin.focus();
+                        setTimeout(() => printWin.print(), 250);
+                        toast.success(`Prepared PDF export for ${rows.length} products`);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[#123D28]/30 bg-[#FAF8F2] hover:bg-[#123D28] text-[#123D28] hover:text-white text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap w-full"
+                      title="Export latest products list as PDF"
+                    >
+                      <FileText size={13} /> Export PDF
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -2698,9 +2867,12 @@ export default function AdminDashboard() {
           {activeTab === "rewards" && <RewardsTab />}
           {activeTab === "policies" && <PolicyCmsTab />}
           {activeTab === "certificates" && <CertificatesAdminTab />}
+          {activeTab === "retail_docs" && <RetailDocsAdminTab />}
+          {activeTab === "delivery_rates" && <DeliveryRatesAdminTab />}
           {activeTab === "admins" && <AdminUsersTab />}
           {activeTab === "retail_ops" && <RetailOpsTab />}
           {activeTab === "retail_finance" && <RetailFinanceTab />}
+          {activeTab === "payables" && <PayablesAdminTab />}
           {activeTab === "subscriptions" && <SubscriptionsAdminTab />}
 
           {/* ========================================== */}
@@ -3379,20 +3551,168 @@ export default function AdminDashboard() {
                 </span>
               </div>
 
-              <div className="pt-2 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingProduct(null);
-                    setIsAddingProduct(false);
-                  }}
-                  className="px-3 py-1.5 border border-[#DEDFD5] rounded font-semibold"
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="dark-button py-1.5 px-4">
-                  Save Botanical Product
-                </button>
+              <div className="pt-3 border-t border-[#DEDFD5] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      const form = e.currentTarget.closest("form") as HTMLFormElement | null;
+                      if (!form) return;
+                      const getVal = (n: string) =>
+                        String(((form.elements.namedItem(n) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null)?.value) || "").trim();
+                      const codEl = form.elements.namedItem("isCodAvailable") as HTMLInputElement | null;
+                      const single = {
+                        sku: getVal("sku") || "TRN-NEW",
+                        nameEn: getVal("nameEn") || "Untitled Product",
+                        nameTa: getVal("nameTa"),
+                        category: getVal("category"),
+                        sellingPrice: getVal("sellingPrice") || "0",
+                        mrp: getVal("mrp") || "0",
+                        stock: getVal("stock") || "0",
+                        status: getVal("status") || "Active",
+                        codAllowed: codEl?.checked ? "Yes" : "No",
+                        shortDesc: getVal("shortDesc"),
+                        primaryImage: getVal("primaryImage"),
+                      };
+                      const escapeCsv = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+                      const headers = [
+                        "SKU",
+                        "Product Name (EN)",
+                        "Product Name (TA)",
+                        "Category",
+                        "Selling Price (INR)",
+                        "MRP (INR)",
+                        "Stock",
+                        "Status",
+                        "COD Allowed",
+                        "Short Description",
+                        "Primary Image",
+                      ];
+                      const values = [
+                        single.sku,
+                        single.nameEn,
+                        single.nameTa,
+                        single.category,
+                        single.sellingPrice,
+                        single.mrp,
+                        single.stock,
+                        single.status,
+                        single.codAllowed,
+                        single.shortDesc,
+                        single.primaryImage,
+                      ];
+                      const csv = "\uFEFF" + headers.map(escapeCsv).join(",") + "\r\n" + values.map(escapeCsv).join(",");
+                      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = `${single.sku.toLowerCase().replace(/[^a-z0-9-_]/g, "-")}.csv`;
+                      document.body.appendChild(a);
+                      a.click();
+                      document.body.removeChild(a);
+                      URL.revokeObjectURL(url);
+                      toast.success(`Downloaded Excel (.csv) for ${single.nameEn}`);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#123D28] hover:bg-[#0B2D1D] text-white text-xs font-bold shadow-xs cursor-pointer transition-colors"
+                    title="Download this product as Excel (.csv)"
+                  >
+                    <FileSpreadsheet size={13} /> Excel
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      const form = e.currentTarget.closest("form") as HTMLFormElement | null;
+                      if (!form) return;
+                      const getVal = (n: string) =>
+                        String(((form.elements.namedItem(n) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null)?.value) || "").trim();
+                      const codEl = form.elements.namedItem("isCodAvailable") as HTMLInputElement | null;
+                      const escHtml = (val: unknown) =>
+                        String(val ?? "")
+                          .replace(/&/g, "&amp;")
+                          .replace(/</g, "&lt;")
+                          .replace(/>/g, "&gt;");
+                      const single = {
+                        sku: getVal("sku") || "TRN-NEW",
+                        nameEn: getVal("nameEn") || "Untitled Product",
+                        nameTa: getVal("nameTa"),
+                        category: getVal("category"),
+                        sellingPrice: getVal("sellingPrice") || "0",
+                        mrp: getVal("mrp") || "0",
+                        stock: getVal("stock") || "0",
+                        status: getVal("status") || "Active",
+                        codAllowed: codEl?.checked ? "Yes" : "No",
+                        shortDesc: getVal("shortDesc"),
+                      };
+                      const printWin = window.open("", "_blank", "width=820,height=720");
+                      if (!printWin) {
+                        toast.error("Please allow pop-ups to download PDF");
+                        return;
+                      }
+                      printWin.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${escHtml(single.sku)} — ${escHtml(single.nameEn)}</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 28px; color: #0F172A; }
+    .hdr { border-bottom: 2px solid #123D28; padding-bottom: 12px; margin-bottom: 20px; display:flex; justify-content:space-between; align-items:flex-end; }
+    h1 { margin: 0; font-size: 20px; color: #123D28; }
+    .meta { font-size: 11px; color: #64748B; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border: 1px solid #CBD5E1; padding: 9px 12px; text-align: left; }
+    th { width: 32%; background: #FAF8F2; color: #123D28; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div>
+      <h1>TRINAYAA ENTERPRISES — Product Sheet</h1>
+      <div class="meta">Single Product Export (${escHtml(single.sku)})</div>
+    </div>
+    <div class="meta">Exported: ${escHtml(new Date().toLocaleString())}</div>
+  </div>
+  <table>
+    <tr><th>SKU</th><td style="font-family:monospace;font-weight:700;">${escHtml(single.sku)}</td></tr>
+    <tr><th>Product Name (EN)</th><td><strong>${escHtml(single.nameEn)}</strong></td></tr>
+    <tr><th>Product Name (TA)</th><td>${escHtml(single.nameTa || "—")}</td></tr>
+    <tr><th>Category</th><td>${escHtml(single.category)}</td></tr>
+    <tr><th>Selling Price</th><td>₹${escHtml(single.sellingPrice)}</td></tr>
+    <tr><th>MRP</th><td>₹${escHtml(single.mrp)}</td></tr>
+    <tr><th>Stock Quantity</th><td>${escHtml(single.stock)}</td></tr>
+    <tr><th>Status</th><td>${escHtml(single.status)}</td></tr>
+    <tr><th>COD Allowed</th><td>${escHtml(single.codAllowed)}</td></tr>
+    <tr><th>Short Description</th><td>${escHtml(single.shortDesc || "—")}</td></tr>
+  </table>
+</body>
+</html>`);
+                      printWin.document.close();
+                      printWin.focus();
+                      setTimeout(() => printWin.print(), 250);
+                      toast.success(`Prepared PDF for ${single.nameEn}`);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#1F2124] hover:bg-black text-white text-xs font-bold shadow-xs cursor-pointer transition-colors"
+                    title="Download this product as PDF"
+                  >
+                    <FileText size={13} /> PDF
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingProduct(null);
+                      setIsAddingProduct(false);
+                    }}
+                    className="px-3 py-1.5 border border-[#DEDFD5] rounded font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="dark-button py-1.5 px-4">
+                    Save Botanical Product
+                  </button>
+                </div>
               </div>
             </form>
           </div>
