@@ -91,7 +91,7 @@ export default function RetailLogin() {
             )}
 
             <div>
-              <label className="block font-semibold mb-1 text-[#1A2C20]">Staff Email or Phone</label>
+              <label className="block font-semibold mb-1 text-[#1A2C20]">Staff User ID, Email or Phone</label>
               <div className="relative">
                 <Mail className="absolute left-3 top-3 text-[#6C7167]" size={16} />
                 <input
@@ -100,7 +100,7 @@ export default function RetailLogin() {
                   autoComplete="username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="retail.erode@trinayaa.in"
+                  placeholder="salem01 or retail.erode@trinayaa.in"
                   className="w-full pl-9 pr-3 py-2.5 bg-[#FBF8F0] border border-[#DEDFD5] rounded-md focus:outline-none focus:border-[#123D28]"
                 />
               </div>

@@ -65,7 +65,8 @@ import SubscriptionsAdminTab from "./SubscriptionsAdminTab";
 import RetailDocsAdminTab from "./RetailDocsAdminTab";
 import PayablesAdminTab from "./PayablesAdminTab";
 import DeliveryRatesAdminTab from "./DeliveryRatesAdminTab";
-import { Award, Repeat, Receipt, Truck } from "lucide-react";
+import IncomeSplitTab from "./IncomeSplitTab";
+import { Award, Repeat, Receipt, Truck, PieChart } from "lucide-react";
 
 type AdminTab =
   | "overview"
@@ -88,6 +89,7 @@ type AdminTab =
   | "retail_docs"
   | "delivery_rates"
   | "admins"
+  | "income_split"
   | "retail_ops"
   | "retail_finance"
   | "payables"
@@ -121,6 +123,7 @@ export default function AdminDashboard() {
     if (location.startsWith("/admin/delivery-rates") || location.startsWith("/admin/delivery_rates")) return "delivery_rates";
     if (location.startsWith("/admin/retail-finance") || location.startsWith("/admin/finance") || location.startsWith("/admin/retail_finance")) return "retail_finance";
     if (location.startsWith("/admin/payables")) return "payables";
+    if (location.startsWith("/admin/income-split") || location.startsWith("/admin/income_split")) return "income_split";
     if (location.startsWith("/admin/retail") || location.startsWith("/admin/branches")) return "retail_ops";
     if (location.startsWith("/admin/telegram")) return "telegram";
     if (location.startsWith("/admin/ai_image") || location.startsWith("/admin/generate-image") || location.startsWith("/admin/ai-image")) return "ai_image";
@@ -138,6 +141,8 @@ export default function AdminDashboard() {
       setLocation("/admin/retail-docs");
     } else if (tab === "delivery_rates") {
       setLocation("/admin/delivery-rates");
+    } else if (tab === "income_split") {
+      setLocation("/admin/income-split");
     } else {
       setLocation(`/admin/${tab}`);
     }
@@ -683,14 +688,18 @@ export default function AdminDashboard() {
   const totalPages = Math.ceil(filteredProducts.length / pageSize) || 1;
 
   // Phase 10: Grouped navigation and context definition
+  type AdminDashboardMode = "store_customer" | "ops_revenue_content";
+
   const navGroups = useMemo(() => [
     {
+      dashboard: "store_customer" as AdminDashboardMode,
       groupTitle: "Overview",
       items: [
         { id: "overview" as AdminTab, label: "Dashboard", icon: LayoutDashboard },
       ],
     },
     {
+      dashboard: "store_customer" as AdminDashboardMode,
       groupTitle: "Store Management",
       items: [
         { id: "products" as AdminTab, label: `Products (${products.length})`, icon: Package },
@@ -705,6 +714,7 @@ export default function AdminDashboard() {
       ],
     },
     {
+      dashboard: "store_customer" as AdminDashboardMode,
       groupTitle: "Customer Management",
       items: [
         { id: "customers" as AdminTab, label: "Customer 360", icon: Users },
@@ -715,6 +725,23 @@ export default function AdminDashboard() {
       ],
     },
     {
+      dashboard: "ops_revenue_content" as AdminDashboardMode,
+      groupTitle: "Revenue & Splits",
+      items: [
+        { id: "income_split" as AdminTab, label: "Total Income & Profit Split", icon: PieChart, badge: "₹" },
+      ],
+    },
+    {
+      dashboard: "ops_revenue_content" as AdminDashboardMode,
+      groupTitle: "Operations",
+      items: [
+        { id: "retail_ops" as AdminTab, label: "Retail & Branches", icon: Store, badge: "POS" },
+        { id: "telegram" as AdminTab, label: "Telegram Bot", icon: Bot },
+        { id: "ai_image" as AdminTab, label: "AI Product Studio", icon: Sparkles, badge: "AI" },
+      ],
+    },
+    {
+      dashboard: "ops_revenue_content" as AdminDashboardMode,
       groupTitle: "Content & Settings",
       items: [
         { id: "policies" as AdminTab, label: "Website Policies CMS", icon: FileText },
@@ -726,15 +753,26 @@ export default function AdminDashboard() {
         { id: "admins" as AdminTab, label: "Admin Users", icon: ShieldCheck },
       ],
     },
-    {
-      groupTitle: "Operations",
-      items: [
-        { id: "retail_ops" as AdminTab, label: "Retail & Branches", icon: Store, badge: "POS" },
-        { id: "telegram" as AdminTab, label: "Telegram Bot", icon: Bot },
-        { id: "ai_image" as AdminTab, label: "AI Product Studio", icon: Sparkles, badge: "AI" },
-      ],
-    },
   ], [products.length]);
+
+  const activeDashboard: AdminDashboardMode = useMemo(() => {
+    const found = navGroups.find((g) => g.items.some((i) => i.id === activeTab));
+    return found?.dashboard || "store_customer";
+  }, [navGroups, activeTab]);
+
+  const visibleNavGroups = useMemo(
+    () => navGroups.filter((g) => g.dashboard === activeDashboard),
+    [navGroups, activeDashboard]
+  );
+
+  const switchDashboard = (mode: AdminDashboardMode) => {
+    if (mode === activeDashboard) return;
+    if (mode === "store_customer") {
+      navigateToTab("overview");
+    } else {
+      navigateToTab("income_split");
+    }
+  };
 
   const tabContext = useMemo(() => {
     switch (activeTab) {
@@ -782,6 +820,8 @@ export default function AdminDashboard() {
         return { group: "Content & Settings", title: "Pin-to-Pin Distance Delivery Pricing" };
       case "admins":
         return { group: "Content & Settings", title: "Administrator Accounts & Staff Roles" };
+      case "income_split":
+        return { group: "Revenue & Splits", title: "Total Income & Profit Split Calculator" };
       case "retail_ops":
         return { group: "Operations", title: "Retail Outlets & Branch Operations" };
       case "telegram":
@@ -849,9 +889,37 @@ export default function AdminDashboard() {
                 </button>
               </div>
 
+              {/* Dashboard Switcher (Mobile) */}
+              <div className="px-3 pt-3 pb-1">
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-black/25 border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => switchDashboard("store_customer")}
+                    className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      activeDashboard === "store_customer"
+                        ? "bg-[#E5C378] text-[#123D28] shadow-xs"
+                        : "text-[#DFE7D7] hover:bg-white/10"
+                    }`}
+                  >
+                    Store &amp; Customers
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchDashboard("ops_revenue_content")}
+                    className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      activeDashboard === "ops_revenue_content"
+                        ? "bg-[#E5C378] text-[#123D28] shadow-xs"
+                        : "text-[#DFE7D7] hover:bg-white/10"
+                    }`}
+                  >
+                    Revenue, Ops &amp; Settings
+                  </button>
+                </div>
+              </div>
+
               {/* Grouped Mobile Navigation */}
               <nav className="p-3 space-y-4 text-xs">
-                {navGroups.map((group) => (
+                {visibleNavGroups.map((group) => (
                   <div key={group.groupTitle} className="space-y-1">
                     <div className="px-3 pt-2 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#E5C378]/90">
                       {group.groupTitle}
@@ -939,9 +1007,37 @@ export default function AdminDashboard() {
           </a>
         </div>
 
+        {/* Dashboard Switcher (Desktop) */}
+        <div className="px-3 pt-3 pb-1 shrink-0">
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-black/25 border border-white/10">
+            <button
+              type="button"
+              onClick={() => switchDashboard("store_customer")}
+              className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                activeDashboard === "store_customer"
+                  ? "bg-[#E5C378] text-[#123D28] shadow-xs"
+                  : "text-[#DFE7D7] hover:bg-white/10"
+              }`}
+            >
+              Store &amp; Customers
+            </button>
+            <button
+              type="button"
+              onClick={() => switchDashboard("ops_revenue_content")}
+              className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                activeDashboard === "ops_revenue_content"
+                  ? "bg-[#E5C378] text-[#123D28] shadow-xs"
+                  : "text-[#DFE7D7] hover:bg-white/10"
+              }`}
+            >
+              Revenue, Ops &amp; Settings
+            </button>
+          </div>
+        </div>
+
         {/* Grouped Sidebar Navigation */}
         <nav className="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-4 text-xs font-medium [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.2)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-white/20 hover:[&::-webkit-scrollbar-thumb]:bg-white/30 [&::-webkit-scrollbar-track]:bg-transparent">
-          {navGroups.map((group) => (
+          {visibleNavGroups.map((group) => (
             <div key={group.groupTitle} className="space-y-1">
               <div className="px-3 pt-2 pb-1 text-[10px] font-bold tracking-wider uppercase text-[#E5C378]/90">
                 {group.groupTitle}
@@ -2870,6 +2966,7 @@ export default function AdminDashboard() {
           {activeTab === "retail_docs" && <RetailDocsAdminTab />}
           {activeTab === "delivery_rates" && <DeliveryRatesAdminTab />}
           {activeTab === "admins" && <AdminUsersTab />}
+          {activeTab === "income_split" && <IncomeSplitTab />}
           {activeTab === "retail_ops" && <RetailOpsTab />}
           {activeTab === "retail_finance" && <RetailFinanceTab />}
           {activeTab === "payables" && <PayablesAdminTab />}
@@ -5048,6 +5145,14 @@ function OrderDocumentStudioModal({
                             </div>
                           </div>
                         </div>
+                      </div>
+
+                      {/* Empty Manual Dispatch / Tracking Number Box */}
+                      <div className="border border-black p-2 mb-2 bg-white">
+                        <div className="text-[8px] font-bold uppercase tracking-wider text-black mb-1">
+                          Dispatch / Tracking No.
+                        </div>
+                        <div className="h-9 border border-dashed border-gray-400 bg-white" />
                       </div>
 
                       {/* Manifest Brief & Individual Products Summary */}

@@ -54,19 +54,29 @@ type RetailNavTab = "home" | "billing" | "pin_billing" | "stock" | "history" | "
 export default function RetailPortal() {
   const [, setLocation] = useLocation();
   const [activeTab, setActiveTab] = useState<RetailNavTab>("home");
+  const requestedBranchId = useMemo(() => {
+    if (typeof window === "undefined") return undefined;
+    return new URLSearchParams(window.location.search).get("branchId") || undefined;
+  }, []);
 
   // Authentication query
   const { data: currentUser, isLoading: userLoading, refetch: refetchUser } = trpc.auth.me.useQuery();
 
   // Branch info query
-  const { data: myBranch, isLoading: branchLoading } = trpc.retail.myBranch.useQuery(undefined, {
-    enabled: Boolean(currentUser && (currentUser.role === "RETAIL_SHOP_HANDLER" || currentUser.role === "SUPER_ADMIN")),
-  });
+  const { data: myBranch, isLoading: branchLoading } = trpc.retail.myBranch.useQuery(
+    requestedBranchId ? { branchId: requestedBranchId } : undefined,
+    {
+      enabled: Boolean(currentUser && (currentUser.role === "RETAIL_SHOP_HANDLER" || currentUser.role === "SUPER_ADMIN")),
+    }
+  );
 
   // Dashboard metrics query
-  const { data: metrics, refetch: refetchMetrics } = trpc.retail.dashboardMetrics.useQuery(undefined, {
-    enabled: Boolean(currentUser && (currentUser.role === "RETAIL_SHOP_HANDLER" || currentUser.role === "SUPER_ADMIN")),
-  });
+  const { data: metrics, refetch: refetchMetrics } = trpc.retail.dashboardMetrics.useQuery(
+    requestedBranchId ? { branchId: requestedBranchId } : undefined,
+    {
+      enabled: Boolean(currentUser && (currentUser.role === "RETAIL_SHOP_HANDLER" || currentUser.role === "SUPER_ADMIN")),
+    }
+  );
 
   // Logout mutation
   const logoutMutation = trpc.auth.logout.useMutation({
@@ -112,7 +122,7 @@ export default function RetailPortal() {
 
   // Live product search query for POS
   const { data: searchResults = [], isLoading: searchLoading } = trpc.retail.searchProducts.useQuery(
-    { query: productSearch },
+    { query: productSearch, branchId: requestedBranchId },
     { enabled: productSearch.trim().length >= 1 }
   );
 
@@ -225,10 +235,11 @@ export default function RetailPortal() {
     const billingModeNote =
       customerSaleType === "CREDIT"
         ? `Credit Sale (Date of Payment: ${creditPaymentDate})`
-        : "On Store";
+        : "In Store";
     const combinedNotes = [billingModeNote, saleNotes.trim()].filter(Boolean).join(" | ");
 
     createSaleMutation.mutate({
+      branchId: requestedBranchId,
       customerName: customerName.trim() || "Walk-in Customer",
       customerPhone: customerPhone.trim() || undefined,
       customerEmail: customerEmail.trim() || undefined,
@@ -258,6 +269,7 @@ export default function RetailPortal() {
     isLoading: stockLoading,
     refetch: refetchStock,
   } = trpc.retail.branchStock.useQuery({
+    branchId: requestedBranchId,
     search: stockSearch,
     status: stockStatusFilter,
     limit: 250,
@@ -317,9 +329,12 @@ export default function RetailPortal() {
     data: financeData,
     isLoading: financeLoading,
     refetch: refetchFinance,
-  } = trpc.retail.financeSummary.useQuery(undefined, {
-    enabled: activeTab === "finance",
-  });
+  } = trpc.retail.financeSummary.useQuery(
+    requestedBranchId ? { branchId: requestedBranchId } : undefined,
+    {
+      enabled: activeTab === "finance",
+    }
+  );
 
   const {
     data: expenseList = [],
@@ -438,7 +453,8 @@ export default function RetailPortal() {
           [data-retail-theme="${branchTheme.key}"] .bg-\\[\\#F8FAFC\\] { background-color: ${branchTheme.pageBg} !important; }
           [data-retail-theme="${branchTheme.key}"] .text-\\[\\#64748B\\] { color: ${branchTheme.muted} !important; }
           [data-retail-theme="${branchTheme.key}"] .from-\\[\\#123D28\\] {
-            background-image: linear-gradient(to right, ${branchTheme.headerBg}, ${branchTheme.primary}) !important;
+            background-image: none !important;
+            background-color: ${branchTheme.primary} !important;
           }
           [data-retail-theme="${branchTheme.key}"] header.retail-portal-header {
             background-color: ${branchTheme.headerBg} !important;
@@ -545,7 +561,7 @@ export default function RetailPortal() {
         {activeTab === "home" && (
           <div className="space-y-6">
             {/* Branch Hero Banner */}
-            <div className="rounded-2xl bg-gradient-to-r from-[#123D28] to-[#1E5638] text-white p-5 sm:p-6 shadow-sm border border-[#123D28]/20 flex flex-col md:flex-row md:items-center md:justify-between gap-5">
+            <div className="rounded-2xl bg-[#123D28] text-white p-5 sm:p-6 shadow-sm border border-[#123D28]/20 flex flex-col md:flex-row md:items-center md:justify-between gap-5">
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/15 text-white border border-white/25">
@@ -590,7 +606,7 @@ export default function RetailPortal() {
                     id: "billing" as RetailNavTab,
                     title: "In-Store / Order",
                     subtitle: "POS Checkout & Instant Invoice",
-                    description: "Add botanical products to cart, apply discounts, select On Store or Credit, and print bills.",
+                    description: "Add botanical products to cart, apply discounts, select In Store or Credit, and print bills.",
                     icon: ShoppingCart,
                     badge: cart.length > 0 ? `${cart.length} in cart` : "Ready",
                     action: () => setActiveTab("billing"),
@@ -1115,7 +1131,7 @@ export default function RetailPortal() {
                                 : "bg-[#F8FAFC] text-[#475569] border-[#CBD5E1] hover:bg-[#F1F5F9]"
                             }`}
                           >
-                            On Store
+                            In Store
                           </button>
                           <button
                             type="button"

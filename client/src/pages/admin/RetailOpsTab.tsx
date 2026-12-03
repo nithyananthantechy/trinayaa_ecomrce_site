@@ -42,6 +42,9 @@ import {
   Coins,
   Receipt,
   Sparkles,
+  Eye,
+  EyeOff,
+  Lock,
 } from "lucide-react";
 
 type SubTab = "branches" | "stock" | "sales" | "adjustments" | "staff" | "finance";
@@ -205,6 +208,10 @@ export default function RetailOpsTab() {
   const [pinCode, setPinCode] = useState("638011");
   const [phone, setPhone] = useState("+91 ");
   const [email, setEmail] = useState("");
+  const [loginId, setLoginId] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [handlerName, setHandlerName] = useState("");
+  const [showLoginPassword, setShowLoginPassword] = useState(true);
   const [themeKey, setThemeKey] = useState<RetailThemeKey>("crimson_charcoal");
   const [aiThemeSeed, setAiThemeSeed] = useState(0);
 
@@ -221,11 +228,19 @@ export default function RetailOpsTab() {
 
   const createBranchMutation = trpc.admin.retail.branches.create.useMutation({
     onSuccess: (data: any) => {
-      toast.success(`Physical branch "${data.name}" created successfully`);
+      toast.success(`Physical branch "${data.name}" created`, {
+        description: data.loginId
+          ? `POS Login ID "${data.loginId}" is ready to sign in at /retail/login`
+          : undefined,
+      });
       setIsBranchModalOpen(false);
       setCode("");
       setName("");
       setAddress("");
+      setLoginId("");
+      setLoginPassword("");
+      setHandlerName("");
+      setShowLoginPassword(false);
       setThemeKey("crimson_charcoal");
       refetchBranches();
     },
@@ -243,6 +258,10 @@ export default function RetailOpsTab() {
   const [editEmail, setEditEmail] = useState("");
   const [editThemeKey, setEditThemeKey] = useState<RetailThemeKey>("classic_botanical");
   const [editIsActive, setEditIsActive] = useState(1);
+  const [editLoginId, setEditLoginId] = useState("");
+  const [editLoginPassword, setEditLoginPassword] = useState("");
+  const [editHandlerName, setEditHandlerName] = useState("");
+  const [showEditPassword, setShowEditPassword] = useState(true);
 
   const openEditModal = (b: any) => {
     setEditingBranch(b);
@@ -255,6 +274,10 @@ export default function RetailOpsTab() {
     setEditEmail(b.email || "");
     setEditThemeKey(getRetailTheme(b.themeKey, b.code).key);
     setEditIsActive(b.isActive ? 1 : 0);
+    setEditLoginId(b.handlerLoginId || "");
+    setEditLoginPassword("");
+    setEditHandlerName(b.handlerName || "");
+    setShowEditPassword(true);
   };
 
   const updateBranchMutation = trpc.admin.retail.branches.update.useMutation({
@@ -563,6 +586,17 @@ export default function RetailOpsTab() {
                           <span>Email: <span className="font-medium text-[#0F172A]">{b.email}</span></span>
                         </div>
                       )}
+                      <div className="flex items-center gap-1.5">
+                        <Lock size={12} className={b.handlerLoginId ? "text-emerald-700" : "text-amber-600"} />
+                        <span>
+                          POS Login ID:{" "}
+                          {b.handlerLoginId ? (
+                            <span className="font-mono font-semibold text-[#123D28]">{b.handlerLoginId}</span>
+                          ) : (
+                            <span className="font-semibold text-amber-700">Not set (click Edit Outlet)</span>
+                          )}
+                        </span>
+                      </div>
                       {(() => {
                         const branchTheme = getRetailTheme(b.themeKey, b.code);
                         return (
@@ -625,11 +659,11 @@ export default function RetailOpsTab() {
                       </button>
 
                       <a
-                        href="/retail"
+                        href={`/retail?branchId=${b.id}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="py-1.5 px-2.5 bg-[#123D28] hover:bg-[#1E5638] text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer text-center"
-                        title="Launch POS Terminal for this outlet"
+                        title={`Launch POS Terminal for ${b.name}`}
                       >
                         <Store size={13} /> POS App <ExternalLink size={11} />
                       </a>
@@ -1562,6 +1596,14 @@ export default function RetailOpsTab() {
                   toast.error("Please fill in all required branch details");
                   return;
                 }
+                if (!loginId.trim() || loginId.trim().length < 3) {
+                  toast.error("Please enter a Branch POS Login User ID (at least 3 characters)");
+                  return;
+                }
+                if (!loginPassword || loginPassword.length < 6) {
+                  toast.error("Please enter a Branch POS Password (at least 6 characters)");
+                  return;
+                }
                 createBranchMutation.mutate({
                   code: code.trim().toUpperCase(),
                   name: name.trim(),
@@ -1572,6 +1614,9 @@ export default function RetailOpsTab() {
                   phone: phone.trim(),
                   email: email.trim() || undefined,
                   themeKey,
+                  loginId: loginId.trim(),
+                  loginPassword,
+                  handlerName: handlerName.trim() || undefined,
                 });
               }}
               className="space-y-3"
@@ -1670,6 +1715,63 @@ export default function RetailOpsTab() {
                 </div>
               </div>
 
+              {/* Branch POS Login Credentials */}
+              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
+                <div className="flex items-center gap-1.5 font-bold text-[#123D28]">
+                  <Lock size={13} className="text-emerald-700" />
+                  <span>Branch POS Login Credentials</span>
+                </div>
+                <p className="text-[11px] text-[#475569] -mt-1">
+                  Use this User ID and Password to sign in directly at <span className="font-mono font-semibold">/retail/login</span>.
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-semibold mb-1 text-[#0F172A]">POS User ID / Email *</label>
+                    <input
+                      type="text"
+                      required
+                      value={loginId}
+                      onChange={(e) => setLoginId(e.target.value)}
+                      placeholder="salem01 or salem@trinayaa.in"
+                      className="w-full p-2 bg-white border border-emerald-300 rounded-md focus:outline-none focus:border-[#123D28]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1 text-[#0F172A]">POS Password *</label>
+                    <div className="relative">
+                      <input
+                        type={showLoginPassword ? "text" : "password"}
+                        required
+                        minLength={6}
+                        value={loginPassword}
+                        onChange={(e) => setLoginPassword(e.target.value)}
+                        placeholder="Min 6 characters"
+                        className="w-full p-2 pr-8 bg-white border border-emerald-300 rounded-md focus:outline-none focus:border-[#123D28]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowLoginPassword((s) => !s)}
+                        className="absolute right-2 top-2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                        tabIndex={-1}
+                        aria-label={showLoginPassword ? "Hide password" : "Show password"}
+                      >
+                        {showLoginPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1 text-[#0F172A]">Handler Display Name (optional)</label>
+                  <input
+                    type="text"
+                    value={handlerName}
+                    onChange={(e) => setHandlerName(e.target.value)}
+                    placeholder="e.g. Salem Branch Cashier"
+                    className="w-full p-2 bg-white border border-emerald-200 rounded-md focus:outline-none focus:border-[#123D28]"
+                  />
+                </div>
+              </div>
+
               {/* Retail Dashboard Colour Palette (Displayed during New Retail Branch Creation) */}
               <div className="pt-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
@@ -1692,15 +1794,23 @@ export default function RetailOpsTab() {
                     ...(parseCustomRetailTheme(themeKey) ? [parseCustomRetailTheme(themeKey)!] : []),
                   ].map((preset) => {
                     const selected = themeKey === preset.key;
+                    const usedBy = branches.find(
+                      (b: any) => getRetailTheme(b.themeKey, b.code).key === preset.key
+                    );
+                    const disabled = Boolean(usedBy);
                     return (
                       <button
                         key={preset.key}
                         type="button"
-                        onClick={() => setThemeKey(preset.key)}
-                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                          selected
-                            ? "border-[#123D28] bg-[#FAF8F2] ring-2 ring-[#123D28]/20 shadow-xs"
-                            : "border-[#CBD5E1] bg-white hover:bg-[#F8FAFC]"
+                        disabled={disabled}
+                        onClick={() => !disabled && setThemeKey(preset.key)}
+                        title={usedBy ? `Already used by ${usedBy.name} (${usedBy.code})` : preset.label}
+                        className={`p-2.5 rounded-xl border text-left transition-all ${
+                          disabled
+                            ? "border-slate-200 bg-slate-50 opacity-55 cursor-not-allowed"
+                            : selected
+                              ? "border-[#123D28] bg-[#FAF8F2] ring-2 ring-[#123D28]/20 shadow-xs cursor-pointer"
+                              : "border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] cursor-pointer"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -1708,7 +1818,7 @@ export default function RetailOpsTab() {
                             {preset.label}
                           </span>
                           <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
-                            {preset.fontLabel}
+                            {usedBy ? `In Use · ${usedBy.code}` : preset.fontLabel}
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -1792,7 +1902,7 @@ export default function RetailOpsTab() {
       {/* ======================================================== */}
       {editingBranch && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl relative font-sans text-xs">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-6 shadow-2xl relative font-sans text-xs">
             <button
               onClick={() => setEditingBranch(null)}
               className="absolute right-4 top-4 text-[#94A3B8] hover:text-[#475569] p-1 cursor-pointer"
@@ -1817,6 +1927,16 @@ export default function RetailOpsTab() {
                   toast.error("Please fill in all required fields");
                   return;
                 }
+                if (editLoginPassword && editLoginPassword.length < 6) {
+                  toast.error("POS Password must be at least 6 characters");
+                  return;
+                }
+                if (!editingBranch.handlerUserId && (editLoginId.trim() || editLoginPassword)) {
+                  if (!editLoginId.trim() || !editLoginPassword) {
+                    toast.error("Please enter both POS User ID and Password to create a branch login");
+                    return;
+                  }
+                }
                 updateBranchMutation.mutate({
                   id: editingBranch.id,
                   name: editName.trim(),
@@ -1828,6 +1948,9 @@ export default function RetailOpsTab() {
                   email: editEmail.trim() || undefined,
                   themeKey: editThemeKey,
                   isActive: editIsActive,
+                  loginId: editLoginId.trim() || undefined,
+                  loginPassword: editLoginPassword || undefined,
+                  handlerName: editHandlerName.trim() || undefined,
                 });
               }}
               className="space-y-3"
@@ -1909,6 +2032,67 @@ export default function RetailOpsTab() {
                 </div>
               </div>
 
+              {/* Branch POS Login Credentials */}
+              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-bold text-[#123D28]">
+                    <Lock size={13} className="text-emerald-700" />
+                    <span>Branch POS Login Credentials</span>
+                  </div>
+                  <span className="text-[10px] font-mono text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded">
+                    /retail/login
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-semibold mb-1 text-[#0F172A]">POS User ID / Email</label>
+                    <input
+                      type="text"
+                      value={editLoginId}
+                      onChange={(e) => setEditLoginId(e.target.value)}
+                      placeholder="salem01 or salem@trinayaa.in"
+                      className="w-full p-2 bg-white border border-emerald-300 rounded-md focus:outline-none focus:border-[#123D28]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1 text-[#0F172A]">
+                      {editingBranch.handlerUserId ? "New POS Password" : "POS Password"}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showEditPassword ? "text" : "password"}
+                        minLength={6}
+                        value={editLoginPassword}
+                        onChange={(e) => setEditLoginPassword(e.target.value)}
+                        placeholder={
+                          editingBranch.handlerUserId ? "Leave blank to keep current" : "Min 6 characters"
+                        }
+                        className="w-full p-2 pr-8 bg-white border border-emerald-300 rounded-md focus:outline-none focus:border-[#123D28]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowEditPassword((s) => !s)}
+                        className="absolute right-2 top-2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                        tabIndex={-1}
+                        aria-label={showEditPassword ? "Hide password" : "Show password"}
+                      >
+                        {showEditPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1 text-[#0F172A]">Handler Display Name</label>
+                  <input
+                    type="text"
+                    value={editHandlerName}
+                    onChange={(e) => setEditHandlerName(e.target.value)}
+                    placeholder="e.g. Salem Branch Cashier"
+                    className="w-full p-2 bg-white border border-emerald-200 rounded-md focus:outline-none focus:border-[#123D28]"
+                  />
+                </div>
+              </div>
+
               <div className="pt-2">
                 <label className="block font-semibold mb-1 text-[#0F172A]">Branch Operational Status</label>
                 <div className="flex items-center gap-4">
@@ -1936,25 +2120,62 @@ export default function RetailOpsTab() {
               </div>
 
               <div>
-                <label className="block font-semibold mb-1 text-[#0F172A]">Retail Dashboard Colour Palette</label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label className="block font-semibold text-[#0F172A]">Retail Dashboard Colour Palette</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      generateUniqueThemeMutation.mutate(
+                        { seedOffset: aiThemeSeed },
+                        {
+                          onSuccess: (generated: any) => {
+                            if (generated?.key) setEditThemeKey(generated.key);
+                          },
+                        }
+                      )
+                    }
+                    disabled={generateUniqueThemeMutation.isPending}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#123D28]/10 hover:bg-[#123D28] text-[#123D28] hover:text-white text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles size={11} />
+                    {generateUniqueThemeMutation.isPending ? "Generating..." : "AI Generate Unique Palette"}
+                  </button>
+                </div>
                 <div className="grid grid-cols-2 gap-2">
                   {[
                     ...RETAIL_THEME_LIST,
                     ...(parseCustomRetailTheme(editThemeKey) ? [parseCustomRetailTheme(editThemeKey)!] : []),
                   ].map((preset) => {
                     const selected = editThemeKey === preset.key;
+                    const usedBy = branches.find(
+                      (b: any) =>
+                        b.id !== editingBranch.id &&
+                        getRetailTheme(b.themeKey, b.code).key === preset.key
+                    );
+                    const disabled = Boolean(usedBy);
                     return (
                       <button
                         key={preset.key}
                         type="button"
-                        onClick={() => setEditThemeKey(preset.key)}
-                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
-                          selected
-                            ? "border-[#123D28] bg-[#FAF8F2] ring-2 ring-[#123D28]/20"
-                            : "border-[#CBD5E1] bg-white hover:bg-[#F8FAFC]"
+                        disabled={disabled}
+                        onClick={() => !disabled && setEditThemeKey(preset.key)}
+                        title={usedBy ? `Already used by ${usedBy.name} (${usedBy.code})` : preset.label}
+                        className={`p-2 rounded-lg border text-left transition-all ${
+                          disabled
+                            ? "border-slate-200 bg-slate-50 opacity-55 cursor-not-allowed"
+                            : selected
+                              ? "border-[#123D28] bg-[#FAF8F2] ring-2 ring-[#123D28]/20 cursor-pointer"
+                              : "border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] cursor-pointer"
                         }`}
                       >
-                        <div className="font-bold text-[11px] text-[#0F172A] truncate mb-1">{preset.label}</div>
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <span className="font-bold text-[11px] text-[#0F172A] truncate">{preset.label}</span>
+                          {usedBy && (
+                            <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-slate-200 text-slate-600 shrink-0">
+                              In Use · {usedBy.code}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-1">
                           {preset.swatches.map((hex) => (
                             <span

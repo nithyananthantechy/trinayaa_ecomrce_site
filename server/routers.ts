@@ -733,7 +733,7 @@ export const appRouter = router({
         if (input.email.includes("@")) {
           user = db.usersRepo.getByEmail(input.email);
         } else {
-          user = db.usersRepo.getByPhone(input.email);
+          user = db.usersRepo.getByEmail(input.email) || db.usersRepo.getByPhone(input.email);
         }
 
         if (!user) {
@@ -2171,6 +2171,235 @@ addresses: router({
       return db.adminStatsRepo.getOverview();
     }),
 
+    // --- TOTAL INCOME & PROFIT SPLIT CALCULATOR ---
+    incomeSplit: router({
+      summary: adminProcedure
+        .input(
+          z
+            .object({
+              startDate: z.string().optional(),
+              endDate: z.string().optional(),
+            })
+            .optional()
+        )
+        .query(async ({ input }) => {
+          const rawDb = db.getDatabase();
+          const startDate = input?.startDate?.trim() || "";
+          const endDate = input?.endDate?.trim() || "";
+
+          const orderDateClauses: string[] = [
+            "LOWER(COALESCE(orderStatus, '')) NOT IN ('cancelled', 'refunded')",
+          ];
+          const orderParams: any[] = [];
+          if (startDate) {
+            orderDateClauses.push("createdAt >= ?");
+            orderParams.push(startDate);
+          }
+          if (endDate) {
+            orderDateClauses.push("createdAt <= ?");
+            orderParams.push(`${endDate}T23:59:59.999Z`);
+          }
+
+          const orderRow = rawDb
+            .prepare(
+              `SELECT
+                COUNT(*) AS ordersCount,
+                COALESCE(SUM(COALESCE(total, 0)), 0) AS websiteTotal,
+                COALESCE(SUM(CASE WHEN LOWER(COALESCE(paymentMethod, '')) != 'cod' AND LOWER(COALESCE(paymentStatus, '')) = 'paid' THEN COALESCE(total, 0) ELSE 0 END), 0) AS websiteOnlinePaid,
+                COALESCE(SUM(CASE WHEN LOWER(COALESCE(paymentMethod, '')) = 'cod' THEN COALESCE(total, 0) ELSE 0 END), 0) AS websiteCod,
+                COALESCE(SUM(CASE WHEN LOWER(COALESCE(paymentMethod, '')) != 'cod' AND LOWER(COALESCE(paymentStatus, '')) != 'paid' THEN COALESCE(total, 0) ELSE 0 END), 0) AS websitePendingOnline
+              FROM orders
+              WHERE ${orderDateClauses.join(" AND ")}`
+            )
+            .get(...orderParams) as any;
+
+          const saleDateClauses: string[] = [
+            "LOWER(COALESCE(sale_status, '')) != 'cancelled'",
+          ];
+          const saleParams: any[] = [];
+          if (startDate) {
+            saleDateClauses.push("created_at >= ?");
+            saleParams.push(startDate);
+          }
+          if (endDate) {
+            saleDateClauses.push("created_at <= ?");
+            saleParams.push(`${endDate}T23:59:59.999Z`);
+          }
+
+          const retailRow = rawDb
+            .prepare(
+              `SELECT
+                COALESCE(SUM(CASE WHEN COALESCE(sale_type, 'ON_STORE') != 'CREDIT' THEN 1 ELSE 0 END), 0) AS inStoreCount,
+                COALESCE(SUM(CASE WHEN COALESCE(sale_type, 'ON_STORE') != 'CREDIT' THEN COALESCE(total, 0) ELSE 0 END), 0) AS inStoreTotal,
+                COALESCE(SUM(CASE WHEN COALESCE(sale_type, 'ON_STORE') != 'CREDIT' AND UPPER(COALESCE(payment_method, '')) = 'CASH' THEN COALESCE(total, 0) ELSE 0 END), 0) AS inStoreCash,
+                COALESCE(SUM(CASE WHEN COALESCE(sale_type, 'ON_STORE') != 'CREDIT' AND UPPER(COALESCE(payment_method, '')) = 'UPI' THEN COALESCE(total, 0) ELSE 0 END), 0) AS inStoreUpi,
+                COALESCE(SUM(CASE WHEN COALESCE(sale_type, 'ON_STORE') != 'CREDIT' AND UPPER(COALESCE(payment_method, '')) = 'CARD' THEN COALESCE(total, 0) ELSE 0 END), 0) AS inStoreCard,
+                COALESCE(SUM(CASE WHEN sale_type = 'CREDIT' THEN 1 ELSE 0 END), 0) AS creditCount,
+                COALESCE(SUM(CASE WHEN sale_type = 'CREDIT' THEN COALESCE(total, 0) ELSE 0 END), 0) AS creditBilledTotal,
+                COALESCE(SUM(CASE WHEN sale_type = 'CREDIT' THEN COALESCE(credit_paid_amount, 0) ELSE 0 END), 0) AS creditCollected,
+                COALESCE(SUM(CASE WHEN sale_type = 'CREDIT' THEN MAX(0, COALESCE(total, 0) - COALESCE(credit_paid_amount, 0)) ELSE 0 END), 0) AS creditPending
+              FROM retail_sales
+              WHERE ${saleDateClauses.join(" AND ")}`
+            )
+            .get(...saleParams) as any;
+
+          const expDateClauses: string[] = ["1=1"];
+          const expParams: any[] = [];
+          if (startDate) {
+            expDateClauses.push("COALESCE(expense_date, substr(created_at, 1, 10)) >= ?");
+            expParams.push(startDate);
+          }
+          if (endDate) {
+            expDateClauses.push("COALESCE(expense_date, substr(created_at, 1, 10)) <= ?");
+            expParams.push(endDate);
+          }
+          const expRow = rawDb
+            .prepare(
+              `SELECT COALESCE(SUM(COALESCE(amount, 0)), 0) AS totalExpenses
+               FROM retail_branch_expenses
+               WHERE ${expDateClauses.join(" AND ")}`
+            )
+            .get(...expParams) as any;
+
+          const branches = db.retailBranchesRepo.getAll(true);
+          const branchBreakdown = branches.map((b: any) => {
+            const bSale = rawDb
+              .prepare(
+                `SELECT
+                  COALESCE(SUM(CASE WHEN COALESCE(sale_type, 'ON_STORE') != 'CREDIT' THEN COALESCE(total, 0) ELSE 0 END), 0) AS inStoreTotal,
+                  COALESCE(SUM(CASE WHEN sale_type = 'CREDIT' THEN COALESCE(total, 0) ELSE 0 END), 0) AS creditBilled,
+                  COALESCE(SUM(CASE WHEN sale_type = 'CREDIT' THEN COALESCE(credit_paid_amount, 0) ELSE 0 END), 0) AS creditCollected,
+                  COALESCE(SUM(CASE WHEN sale_type = 'CREDIT' THEN MAX(0, COALESCE(total, 0) - COALESCE(credit_paid_amount, 0)) ELSE 0 END), 0) AS creditPending
+                FROM retail_sales
+                WHERE branch_id = ? AND ${saleDateClauses.join(" AND ")}`
+              )
+              .get(b.id, ...saleParams) as any;
+            const bExp = rawDb
+              .prepare(
+                `SELECT COALESCE(SUM(COALESCE(amount, 0)), 0) AS expensesTotal
+                 FROM retail_branch_expenses
+                 WHERE branch_id = ? AND ${expDateClauses.join(" AND ")}`
+              )
+              .get(b.id, ...expParams) as any;
+            return {
+              branchId: b.id,
+              branchCode: b.code,
+              branchName: b.name,
+              inStoreTotal: Number(bSale?.inStoreTotal || 0),
+              creditBilled: Number(bSale?.creditBilled || 0),
+              creditCollected: Number(bSale?.creditCollected || 0),
+              creditPending: Number(bSale?.creditPending || 0),
+              expensesTotal: Number(bExp?.expensesTotal || 0),
+            };
+          });
+
+          const websiteTotal = Number(orderRow?.websiteTotal || 0);
+          const websiteOnlinePaid = Number(orderRow?.websiteOnlinePaid || 0);
+          const websiteCod = Number(orderRow?.websiteCod || 0);
+          const websitePendingOnline = Number(orderRow?.websitePendingOnline || 0);
+          const inStoreTotal = Number(retailRow?.inStoreTotal || 0);
+          const creditBilledTotal = Number(retailRow?.creditBilledTotal || 0);
+          const creditCollected = Number(retailRow?.creditCollected || 0);
+          const creditPending = Number(retailRow?.creditPending || 0);
+          const totalExpenses = Number(expRow?.totalExpenses || 0);
+
+          const totalCollectedIncome = websiteOnlinePaid + websiteCod + inStoreTotal + creditCollected;
+          const totalGrossRevenue = websiteTotal + inStoreTotal + creditBilledTotal;
+          const netCollectedProfit = totalCollectedIncome - totalExpenses;
+          const netGrossProfit = totalGrossRevenue - totalExpenses;
+
+          const defaultConfig = {
+            baseMode: "NET_COLLECTED" as const,
+            customBaseAmount: 0,
+            rules: [
+              { id: "owner_1", name: "Owner 1 Share", category: "Owner Split", percentage: 25, notes: "Partner A profit share" },
+              { id: "owner_2", name: "Owner 2 Share", category: "Owner Split", percentage: 25, notes: "Partner B profit share" },
+              { id: "raw_product", name: "Raw Product & Sourcing", category: "Raw Product", percentage: 30, notes: "Seeds, herbs, powders & milling" },
+              { id: "franchise", name: "Franchise / Branch Split", category: "Franchise", percentage: 20, notes: "Retail branch & franchise allocation" },
+            ],
+          };
+
+          let config = defaultConfig;
+          const rawConfig = db.siteContentRepo.get("admin_income_split_config");
+          if (rawConfig) {
+            try {
+              const parsed = JSON.parse(rawConfig);
+              if (parsed && Array.isArray(parsed.rules)) {
+                config = {
+                  baseMode: parsed.baseMode || "NET_COLLECTED",
+                  customBaseAmount: Number(parsed.customBaseAmount || 0),
+                  rules: parsed.rules,
+                };
+              }
+            } catch {
+              // fallback to defaultConfig
+            }
+          }
+
+          return {
+            website: {
+              ordersCount: Number(orderRow?.ordersCount || 0),
+              total: websiteTotal,
+              onlinePaid: websiteOnlinePaid,
+              cod: websiteCod,
+              pendingOnline: websitePendingOnline,
+            },
+            inStore: {
+              salesCount: Number(retailRow?.inStoreCount || 0),
+              total: inStoreTotal,
+              cash: Number(retailRow?.inStoreCash || 0),
+              upi: Number(retailRow?.inStoreUpi || 0),
+              card: Number(retailRow?.inStoreCard || 0),
+            },
+            credit: {
+              salesCount: Number(retailRow?.creditCount || 0),
+              billedTotal: creditBilledTotal,
+              collected: creditCollected,
+              pending: creditPending,
+            },
+            expenses: {
+              total: totalExpenses,
+            },
+            totals: {
+              totalCollectedIncome,
+              totalGrossRevenue,
+              netCollectedProfit,
+              netGrossProfit,
+            },
+            branchBreakdown,
+            config,
+          };
+        }),
+
+      saveConfig: adminProcedure
+        .input(
+          z.object({
+            baseMode: z.enum(["NET_COLLECTED", "TOTAL_COLLECTED", "TOTAL_GROSS", "CUSTOM"]),
+            customBaseAmount: z.number().min(0).default(0),
+            rules: z
+              .array(
+                z.object({
+                  id: z.string().min(1),
+                  name: z.string().trim().min(1, "Split name is required"),
+                  category: z.string().trim().default("Custom"),
+                  percentage: z.number().min(0).max(100),
+                  notes: z.string().optional().default(""),
+                })
+              )
+              .min(1, "Add at least one split rule"),
+          })
+        )
+        .mutation(async ({ input, ctx }) => {
+          db.siteContentRepo.set("admin_income_split_config", JSON.stringify(input));
+          db.auditLogsRepo.log(
+            ctx.user.name || "Admin",
+            "UPDATE_INCOME_SPLIT_CONFIG",
+            `Updated income/profit split config (${input.rules.length} rules, mode=${input.baseMode})`
+          );
+          return input;
+        }),
+    }),
+
     // --- PRODUCTS ---
     products: router({
       list: adminProcedure
@@ -3391,16 +3620,58 @@ addresses: router({
               phone: z.string().min(10),
               email: z.string().email().optional(),
               themeKey: z.string().optional(),
+              loginId: z.string().min(3).optional(),
+              loginPassword: z.string().min(6).optional(),
+              handlerName: z.string().optional(),
             })
           )
           .mutation(async ({ input, ctx }) => {
+            const loginId = input.loginId?.trim();
+            const loginPassword = input.loginPassword;
+            if ((loginId && !loginPassword) || (!loginId && loginPassword)) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: "Both POS Login User ID and Password are required.",
+              });
+            }
+            if (loginId && db.usersRepo.getByEmail(loginId)) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: `User ID "${loginId}" is already in use. Please choose another.`,
+              });
+            }
+
             const branch = db.retailBranchesRepo.create(input);
+            if (!branch) {
+              throw new TRPCError({
+                code: "INTERNAL_SERVER_ERROR",
+                message: "Failed to create physical branch",
+              });
+            }
+
+            let createdHandler: any = null;
+            if (loginId && loginPassword) {
+              createdHandler = db.usersRepo.createAdminUser({
+                email: loginId,
+                password: loginPassword,
+                name: input.handlerName?.trim() || `${branch.name} Handler`,
+                phone: input.phone,
+                role: "RETAIL_SHOP_HANDLER",
+                branchId: branch.id,
+              });
+            }
+
             db.auditLogsRepo.log(
               ctx.user.name || "Admin",
               "CREATE_RETAIL_BRANCH",
-              `Created physical branch ${branch?.name} (${branch?.code})`
+              createdHandler
+                ? `Created physical branch ${branch.name} (${branch.code}) with POS login "${createdHandler.email}"`
+                : `Created physical branch ${branch.name} (${branch.code})`
             );
-            return branch;
+            return {
+              ...branch,
+              loginId: createdHandler?.email || null,
+            };
           }),
         update: superAdminProcedure
           .input(
@@ -3415,16 +3686,75 @@ addresses: router({
               email: z.string().optional(),
               themeKey: z.string().optional(),
               isActive: z.number().optional(),
+              loginId: z.string().min(3).optional(),
+              loginPassword: z.string().min(6).optional(),
+              handlerName: z.string().optional(),
             })
           )
           .mutation(async ({ input, ctx }) => {
+            const existingBranch = db.retailBranchesRepo.getById(input.id);
+            if (!existingBranch) {
+              throw new TRPCError({ code: "NOT_FOUND", message: "Branch not found" });
+            }
+
+            const nextLoginId = input.loginId?.trim();
+            const nextPassword = input.loginPassword;
+            if (nextLoginId) {
+              const conflict = db.usersRepo.getByEmail(nextLoginId);
+              if (conflict && conflict.id !== existingBranch.handlerUserId) {
+                throw new TRPCError({
+                  code: "CONFLICT",
+                  message: `User ID "${nextLoginId}" is already in use by another account.`,
+                });
+              }
+            }
+
             const branch = db.retailBranchesRepo.update(input.id, input);
+
+            if (existingBranch.handlerUserId) {
+              const rawDb = db.getDatabase();
+              const now = new Date().toISOString();
+              if (nextLoginId) {
+                rawDb.prepare("UPDATE users SET email = ?, updatedAt = ? WHERE id = ?").run(
+                  nextLoginId.toLowerCase(),
+                  now,
+                  existingBranch.handlerUserId
+                );
+              }
+              if (input.handlerName !== undefined && input.handlerName.trim()) {
+                rawDb.prepare("UPDATE users SET name = ?, updatedAt = ? WHERE id = ?").run(
+                  input.handlerName.trim(),
+                  now,
+                  existingBranch.handlerUserId
+                );
+              }
+              if (nextPassword) {
+                db.usersRepo.updatePassword(existingBranch.handlerUserId, nextPassword);
+              }
+            } else if (nextLoginId || nextPassword) {
+              if (!nextLoginId || !nextPassword) {
+                throw new TRPCError({
+                  code: "BAD_REQUEST",
+                  message: "Both POS Login User ID and Password are required to create a new branch login.",
+                });
+              }
+              db.usersRepo.createAdminUser({
+                email: nextLoginId,
+                password: nextPassword,
+                name: input.handlerName?.trim() || `${branch?.name || existingBranch.name} Handler`,
+                phone: input.phone || existingBranch.phone,
+                role: "RETAIL_SHOP_HANDLER",
+                branchId: existingBranch.id,
+              });
+            }
+
+            const updatedBranch = db.retailBranchesRepo.getById(input.id);
             db.auditLogsRepo.log(
               ctx.user.name || "Admin",
               "UPDATE_RETAIL_BRANCH",
-              `Updated physical branch ${branch?.name} (${branch?.code})`
+              `Updated physical branch ${updatedBranch?.name} (${updatedBranch?.code})`
             );
-            return branch;
+            return updatedBranch;
           }),
         delete: superAdminProcedure
           .input(z.object({ id: z.string() }))
@@ -4403,15 +4733,18 @@ addresses: router({
   // 20. RETAIL OPERATIONS & BILLING PORTAL (PHASE 4)
   // ==========================================
   retail: router({
-    myBranch: retailProcedure.query(async ({ ctx }) => {
-      const user = db.usersRepo.getById(String(ctx.user.id));
-      const branchId = resolveRetailBranchId(user);
-      const branch = db.retailBranchesRepo.getById(branchId);
-      if (!branch) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Assigned branch not found." });
-      }
-      return branch;
-    }),
+    myBranch: retailProcedure
+      .input(z.object({ branchId: z.string().optional() }).optional())
+      .query(async ({ input, ctx }) => {
+        const user = db.usersRepo.getById(String(ctx.user.id));
+        const role = (user?.role || "").toUpperCase();
+        const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input?.branchId : undefined);
+        const branch = db.retailBranchesRepo.getById(branchId);
+        if (!branch) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Assigned branch not found." });
+        }
+        return branch;
+      }),
 
     branchStock: retailProcedure
       .input(
@@ -4608,21 +4941,24 @@ addresses: router({
         return db.retailStockRepo.getMovements(branchId, input.limit);
       }),
 
-    dashboardMetrics: retailProcedure.query(async ({ ctx }) => {
-      const user = db.usersRepo.getById(String(ctx.user.id));
-      const branchId = resolveRetailBranchId(user);
-      const branch = db.retailBranchesRepo.getById(branchId);
-      const metrics = db.retailSalesRepo.getSalesMetrics(user?.role === "SUPER_ADMIN" ? undefined : branchId);
-      const stockItems = db.retailStockRepo.getBranchStock(branchId, { limit: 500 });
-      const lowStockCount = stockItems.filter((i: any) => i.stockQuantity <= i.lowStockThreshold).length;
+    dashboardMetrics: retailProcedure
+      .input(z.object({ branchId: z.string().optional() }).optional())
+      .query(async ({ input, ctx }) => {
+        const user = db.usersRepo.getById(String(ctx.user.id));
+        const role = (user?.role || "").toUpperCase();
+        const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input?.branchId : undefined);
+        const branch = db.retailBranchesRepo.getById(branchId);
+        const metrics = db.retailSalesRepo.getSalesMetrics(role === "SUPER_ADMIN" && !input?.branchId ? undefined : branchId);
+        const stockItems = db.retailStockRepo.getBranchStock(branchId, { limit: 500 });
+        const lowStockCount = stockItems.filter((i: any) => i.stockQuantity <= i.lowStockThreshold).length;
 
-      return {
-        branch,
-        ...metrics,
-        totalProducts: stockItems.length,
-        lowStockCount,
-      };
-    }),
+        return {
+          branch,
+          ...metrics,
+          totalProducts: stockItems.length,
+          lowStockCount,
+        };
+      }),
 
     // ==========================================
     // RETAIL FINANCE & CASH FLOW PROCEDURES

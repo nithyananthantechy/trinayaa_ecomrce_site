@@ -7,7 +7,7 @@ import fs from "node:fs";
 import { notificationsService, type OrderNotificationEvent } from "./notifications.ts";
 import { generateWhatsAppLink, isValidSocialUrl } from "./sanitize.ts";
 import { OFFICIAL_BRAND_INFO } from "../shared/brandInfo";
-import { pickNextRetailThemeKey } from "../shared/retailThemes";
+import { getRetailTheme, pickNextRetailThemeKey } from "../shared/retailThemes";
 
 // Path to SQLite database
 const rawDbUrl = (process.env.DATABASE_URL || "").replace(/^(sqlite:|file:)/, "");
@@ -6500,6 +6500,9 @@ function formatBranch(row: any) {
     email: row.email,
     themeKey: row.theme_key || fallbackTheme,
     isActive: Boolean(row.is_active),
+    handlerUserId: row.handler_user_id || null,
+    handlerLoginId: row.handler_login_id || null,
+    handlerName: row.handler_name || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -6508,16 +6511,30 @@ function formatBranch(row: any) {
 export const retailBranchesRepo = {
   getAll(includeInactive = false) {
     const db = getDatabase();
-    const sql = includeInactive
-      ? "SELECT * FROM retail_branches ORDER BY name ASC"
-      : "SELECT * FROM retail_branches WHERE is_active = 1 ORDER BY name ASC";
+    const where = includeInactive ? "" : "WHERE rb.is_active = 1";
+    const sql = `
+      SELECT rb.*,
+        (SELECT u.id FROM users u WHERE u.branchId = rb.id AND u.role = 'RETAIL_SHOP_HANDLER' ORDER BY u.createdAt ASC LIMIT 1) AS handler_user_id,
+        (SELECT u.email FROM users u WHERE u.branchId = rb.id AND u.role = 'RETAIL_SHOP_HANDLER' ORDER BY u.createdAt ASC LIMIT 1) AS handler_login_id,
+        (SELECT u.name FROM users u WHERE u.branchId = rb.id AND u.role = 'RETAIL_SHOP_HANDLER' ORDER BY u.createdAt ASC LIMIT 1) AS handler_name
+      FROM retail_branches rb
+      ${where}
+      ORDER BY rb.name ASC
+    `;
     const rows = db.prepare(sql).all() as any[];
     return rows.map(formatBranch);
   },
 
   getById(id: string) {
     const db = getDatabase();
-    const row = db.prepare("SELECT * FROM retail_branches WHERE id = ?").get(id) as any;
+    const row = db.prepare(`
+      SELECT rb.*,
+        (SELECT u.id FROM users u WHERE u.branchId = rb.id AND u.role = 'RETAIL_SHOP_HANDLER' ORDER BY u.createdAt ASC LIMIT 1) AS handler_user_id,
+        (SELECT u.email FROM users u WHERE u.branchId = rb.id AND u.role = 'RETAIL_SHOP_HANDLER' ORDER BY u.createdAt ASC LIMIT 1) AS handler_login_id,
+        (SELECT u.name FROM users u WHERE u.branchId = rb.id AND u.role = 'RETAIL_SHOP_HANDLER' ORDER BY u.createdAt ASC LIMIT 1) AS handler_name
+      FROM retail_branches rb
+      WHERE rb.id = ?
+    `).get(id) as any;
     return row ? formatBranch(row) : null;
   },
 
@@ -6536,9 +6553,19 @@ export const retailBranchesRepo = {
     if (existing) {
       throw new Error(`Branch with code "${code}" already exists`);
     }
+    const existingBranches = this.getAll(true);
+    const requestedThemeKey = data.themeKey?.trim();
+    if (requestedThemeKey) {
+      const conflict = existingBranches.find(
+        (b: any) => getRetailTheme(b.themeKey, b.code).key === requestedThemeKey
+      );
+      if (conflict) {
+        throw new Error(`Colour palette is already used by "${conflict.name}". Each retail store must have a unique colour.`);
+      }
+    }
     const themeKey =
-      data.themeKey?.trim() ||
-      (code === "ERODE_HQ" ? "classic_botanical" : pickNextRetailThemeKey(this.getAll(true)));
+      requestedThemeKey ||
+      (code === "ERODE_HQ" ? "classic_botanical" : pickNextRetailThemeKey(existingBranches));
     db.prepare(`
       INSERT INTO retail_branches (id, code, name, address, city, state, pin_code, phone, email, theme_key, is_active, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
@@ -6570,7 +6597,17 @@ export const retailBranchesRepo = {
     if (data.pinCode !== undefined) { fields.push("pin_code = ?"); values.push(data.pinCode.trim()); }
     if (data.phone !== undefined) { fields.push("phone = ?"); values.push(data.phone.trim()); }
     if (data.email !== undefined) { fields.push("email = ?"); values.push(data.email?.trim() || null); }
-    if (data.themeKey !== undefined) { fields.push("theme_key = ?"); values.push(data.themeKey.trim()); }
+    if (data.themeKey !== undefined) {
+      const nextThemeKey = data.themeKey.trim();
+      const conflict = this.getAll(true).find(
+        (b: any) => b.id !== id && getRetailTheme(b.themeKey, b.code).key === nextThemeKey
+      );
+      if (conflict) {
+        throw new Error(`Colour palette is already used by "${conflict.name}". Each retail store must have a unique colour.`);
+      }
+      fields.push("theme_key = ?");
+      values.push(nextThemeKey);
+    }
     if (data.isActive !== undefined) { fields.push("is_active = ?"); values.push(data.isActive); }
     fields.push("updated_at = ?");
     values.push(now);
