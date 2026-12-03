@@ -493,7 +493,7 @@ export default function RetailPortal() {
               <div>
                 <div className="flex items-center gap-2">
                   <span className="font-serif font-bold text-base tracking-tight text-[#FBF8F0]">
-                    TRINAYAA RETAIL POS
+                    In Store POS
                   </span>
                   <span
                     className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-800 text-emerald-100 border border-emerald-700"

@@ -813,6 +813,22 @@ function initTables(db: any) {
       UNIQUE(store_pin, customer_pin)
     );
 
+    CREATE TABLE IF NOT EXISTS admin_files_billings (
+      id TEXT PRIMARY KEY,
+      financial_year TEXT NOT NULL,
+      month TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT,
+      filing_status TEXT NOT NULL DEFAULT 'PENDING',
+      file_name TEXT,
+      file_type TEXT,
+      file_data TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_admin_files_billings_fy_month ON admin_files_billings(financial_year, month, filing_status);
+
     -- Store Quality & Compliance Certificates
     CREATE TABLE IF NOT EXISTS certificates (
       id TEXT PRIMARY KEY,
@@ -4514,6 +4530,61 @@ export const adminStatsRepo = {
       LIMIT 5
     `).all() as any[];
 
+    const activeBranches = (db.prepare("SELECT COUNT(*) as count FROM retail_branches WHERE is_active = 1").get() as any)?.count || 0;
+    const totalBranches = (db.prepare("SELECT COUNT(*) as count FROM retail_branches").get() as any)?.count || 0;
+    const inStoreRow = db.prepare(`
+      SELECT
+        COUNT(*) as totalBills,
+        COALESCE(SUM(CASE WHEN COALESCE(sale_type, 'ON_STORE') != 'CREDIT' THEN 1 ELSE 0 END), 0) as onStoreBills,
+        COALESCE(SUM(CASE WHEN sale_type = 'CREDIT' THEN 1 ELSE 0 END), 0) as creditBills,
+        COALESCE(SUM(CASE WHEN COALESCE(sale_type, 'ON_STORE') != 'CREDIT' THEN COALESCE(total, 0) ELSE 0 END), 0) as onStoreRevenue,
+        COALESCE(SUM(CASE WHEN sale_type = 'CREDIT' THEN COALESCE(credit_paid_amount, 0) ELSE 0 END), 0) as creditCollected,
+        COALESCE(SUM(CASE WHEN sale_type = 'CREDIT' THEN MAX(0, COALESCE(total, 0) - COALESCE(credit_paid_amount, 0)) ELSE 0 END), 0) as creditPending,
+        COALESCE(SUM(CASE WHEN UPPER(COALESCE(payment_method, '')) = 'CASH' AND COALESCE(sale_type, 'ON_STORE') != 'CREDIT' THEN COALESCE(total, 0) ELSE 0 END), 0) as cashRevenue,
+        COALESCE(SUM(CASE WHEN UPPER(COALESCE(payment_method, '')) = 'UPI' AND COALESCE(sale_type, 'ON_STORE') != 'CREDIT' THEN COALESCE(total, 0) ELSE 0 END), 0) as upiRevenue,
+        COALESCE(SUM(CASE WHEN UPPER(COALESCE(payment_method, '')) = 'CARD' AND COALESCE(sale_type, 'ON_STORE') != 'CREDIT' THEN COALESCE(total, 0) ELSE 0 END), 0) as cardRevenue
+      FROM retail_sales
+      WHERE LOWER(COALESCE(sale_status, '')) != 'cancelled'
+    `).get() as any;
+
+    const inStoreLowStockCount = (db.prepare(`
+      SELECT COUNT(*) as count
+      FROM retail_branch_stock rbs
+      JOIN retail_branches rb ON rb.id = rbs.branch_id
+      WHERE rb.is_active = 1 AND rbs.stock_quantity <= rbs.low_stock_threshold
+    `).get() as any)?.count || 0;
+
+    const inStoreLowStockAlerts = db.prepare(`
+      SELECT rbs.id, rbs.sku, p.nameEn, rbs.stock_quantity as stock, rbs.low_stock_threshold as threshold, rb.name as branchName, rb.code as branchCode
+      FROM retail_branch_stock rbs
+      JOIN retail_branches rb ON rb.id = rbs.branch_id
+      LEFT JOIN products p ON p.id = rbs.product_id
+      WHERE rb.is_active = 1 AND rbs.stock_quantity <= rbs.low_stock_threshold
+      ORDER BY rbs.stock_quantity ASC
+      LIMIT 10
+    `).all() as any[];
+
+    const recentInStoreSales = db.prepare(`
+      SELECT rs.id, rs.invoice_number as invoiceNumber, rs.customer_name as customerName, rs.total, rs.payment_method as paymentMethod, rs.sale_type as saleType, rs.credit_status as creditStatus, rs.created_at as createdAt, rb.name as branchName, rb.code as branchCode
+      FROM retail_sales rs
+      LEFT JOIN retail_branches rb ON rb.id = rs.branch_id
+      WHERE LOWER(COALESCE(rs.sale_status, '')) != 'cancelled'
+      ORDER BY rs.created_at DESC
+      LIMIT 8
+    `).all() as any[];
+
+    const branchOverview = db.prepare(`
+      SELECT rb.id, rb.code, rb.name, rb.city,
+        COALESCE((SELECT COUNT(*) FROM retail_sales rs WHERE rs.branch_id = rb.id AND LOWER(COALESCE(rs.sale_status, '')) != 'cancelled'), 0) as billsCount,
+        COALESCE((SELECT SUM(CASE WHEN COALESCE(rs.sale_type, 'ON_STORE') != 'CREDIT' THEN COALESCE(rs.total, 0) ELSE COALESCE(rs.credit_paid_amount, 0) END) FROM retail_sales rs WHERE rs.branch_id = rb.id AND LOWER(COALESCE(rs.sale_status, '')) != 'cancelled'), 0) as collectedRevenue,
+        COALESCE((SELECT COUNT(*) FROM retail_branch_stock rbs WHERE rbs.branch_id = rb.id AND rbs.stock_quantity <= rbs.low_stock_threshold), 0) as lowStockCount
+      FROM retail_branches rb
+      WHERE rb.is_active = 1
+      ORDER BY rb.name ASC
+    `).all() as any[];
+
+    const inStoreCollectedRevenue = Number(inStoreRow?.onStoreRevenue || 0) + Number(inStoreRow?.creditCollected || 0);
+
     return {
       totalProducts,
       activeProducts,
@@ -4530,6 +4601,24 @@ export const adminStatsRepo = {
       lowStockAlerts,
       recentlyUpdatedProducts,
       activePromotionSummary,
+      inStore: {
+        activeBranches,
+        totalBranches,
+        totalBills: Number(inStoreRow?.totalBills || 0),
+        onStoreBills: Number(inStoreRow?.onStoreBills || 0),
+        creditBills: Number(inStoreRow?.creditBills || 0),
+        onStoreRevenue: Number(inStoreRow?.onStoreRevenue || 0),
+        creditCollected: Number(inStoreRow?.creditCollected || 0),
+        creditPending: Number(inStoreRow?.creditPending || 0),
+        collectedRevenue: inStoreCollectedRevenue,
+        cashRevenue: Number(inStoreRow?.cashRevenue || 0),
+        upiRevenue: Number(inStoreRow?.upiRevenue || 0),
+        cardRevenue: Number(inStoreRow?.cardRevenue || 0),
+        lowStockCount: inStoreLowStockCount,
+        lowStockAlerts: inStoreLowStockAlerts,
+        recentSales: recentInStoreSales,
+        branchOverview,
+      },
     };
   }
 };
@@ -10446,5 +10535,117 @@ export const pinDeliveryRepo = {
     }
 
     return best!;
+  },
+};
+
+export const adminFilesBillingsRepo = {
+  list(filters?: { financialYear?: string; month?: string; search?: string }) {
+    const db = getDatabase();
+    const clauses: string[] = ["1=1"];
+    const params: any[] = [];
+    if (filters?.financialYear && filters.financialYear !== "ALL") {
+      clauses.push("financial_year = ?");
+      params.push(filters.financialYear);
+    }
+    if (filters?.month && filters.month !== "ALL") {
+      clauses.push("month = ?");
+      params.push(filters.month);
+    }
+    if (filters?.search && filters.search.trim()) {
+      const q = `%${filters.search.trim().toLowerCase()}%`;
+      clauses.push("(LOWER(title) LIKE ? OR LOWER(COALESCE(description, '')) LIKE ? OR LOWER(COALESCE(file_name, '')) LIKE ? OR LOWER(month) LIKE ? OR LOWER(financial_year) LIKE ?)");
+      params.push(q, q, q, q, q);
+    }
+    const rows = db
+      .prepare(`SELECT * FROM admin_files_billings WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC`)
+      .all(...params) as any[];
+    return rows.map((r) => ({
+      id: r.id,
+      financialYear: r.financial_year,
+      month: r.month,
+      title: r.title,
+      description: r.description || "",
+      filingStatus: r.filing_status === "FILED" ? "FILED" : "PENDING",
+      fileName: r.file_name || "",
+      fileType: r.file_type || "",
+      fileData: r.file_data || "",
+      createdBy: r.created_by || "",
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  },
+
+  getById(id: string) {
+    const db = getDatabase();
+    const r = db.prepare("SELECT * FROM admin_files_billings WHERE id = ?").get(id) as any;
+    if (!r) return null;
+    return {
+      id: r.id,
+      financialYear: r.financial_year,
+      month: r.month,
+      title: r.title,
+      description: r.description || "",
+      filingStatus: r.filing_status === "FILED" ? "FILED" : "PENDING",
+      fileName: r.file_name || "",
+      fileType: r.file_type || "",
+      fileData: r.file_data || "",
+      createdBy: r.created_by || "",
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  },
+
+  create(data: {
+    financialYear: string;
+    month: string;
+    title: string;
+    description?: string;
+    filingStatus?: "FILED" | "PENDING";
+    fileName?: string;
+    fileType?: string;
+    fileData?: string;
+    createdBy?: string;
+  }) {
+    const db = getDatabase();
+    const id = "afb_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+    const now = new Date().toISOString();
+    const status = data.filingStatus === "FILED" ? "FILED" : "PENDING";
+    db.prepare(`
+      INSERT INTO admin_files_billings (
+        id, financial_year, month, title, description, filing_status,
+        file_name, file_type, file_data, created_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.financialYear.trim(),
+      data.month.trim(),
+      data.title.trim(),
+      (data.description || "").trim(),
+      status,
+      data.fileName || "",
+      data.fileType || "",
+      data.fileData || "",
+      data.createdBy || "Admin",
+      now,
+      now
+    );
+    return this.getById(id);
+  },
+
+  updateStatus(id: string, filingStatus: "FILED" | "PENDING") {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    db.prepare("UPDATE admin_files_billings SET filing_status = ?, updated_at = ? WHERE id = ?").run(
+      filingStatus === "FILED" ? "FILED" : "PENDING",
+      now,
+      id
+    );
+    return this.getById(id);
+  },
+
+  delete(id: string) {
+    const db = getDatabase();
+    const res = db.prepare("DELETE FROM admin_files_billings WHERE id = ?").run(id);
+    return res.changes > 0;
   },
 };

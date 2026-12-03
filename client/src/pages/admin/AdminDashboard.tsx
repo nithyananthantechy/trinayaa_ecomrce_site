@@ -66,7 +66,8 @@ import RetailDocsAdminTab from "./RetailDocsAdminTab";
 import PayablesAdminTab from "./PayablesAdminTab";
 import DeliveryRatesAdminTab from "./DeliveryRatesAdminTab";
 import IncomeSplitTab from "./IncomeSplitTab";
-import { Award, Repeat, Receipt, Truck, PieChart } from "lucide-react";
+import FilesBillingsTab from "./FilesBillingsTab";
+import { Award, Repeat, Receipt, Truck, PieChart, FolderOpen } from "lucide-react";
 
 type AdminTab =
   | "overview"
@@ -79,6 +80,7 @@ type AdminTab =
   | "helpdesk"
   | "feedback"
   | "customers"
+  | "files_billings"
   | "offers"
   | "import"
   | "rewards"
@@ -99,6 +101,203 @@ type AdminTab =
 export default function AdminDashboard() {
   const [location, setLocation] = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [overviewScope, setOverviewScope] = useState<"all" | "website" | "instore">("all");
+
+  const escapeCsvCell = (val: any) => {
+    const str = String(val ?? "").replace(/"/g, '""');
+    return `"${str}"`;
+  };
+
+  const downloadOverviewExcel = (scope: "all" | "website" | "instore") => {
+    if (!stats) return;
+    const rows: string[][] = [];
+    const dateStr = new Date().toISOString().slice(0, 10);
+
+    if (scope === "all" || scope === "website") {
+      rows.push(["=== WEBSITE OVERVIEW ==="]);
+      rows.push(["Metric", "Value"]);
+      rows.push(["Total Products", String(stats.totalProducts)]);
+      rows.push(["Published Products", String(stats.activeProducts)]);
+      rows.push(["Draft Products", String(stats.draftProducts)]);
+      rows.push(["Website Verified Revenue (INR)", String(stats.totalRevenue)]);
+      rows.push(["Total Website Orders", String(stats.totalOrders)]);
+      rows.push(["Pending Orders", String(stats.pendingOrders)]);
+      rows.push(["Completed Orders", String(stats.completedOrders)]);
+      rows.push(["Website Low Stock Alerts", String(stats.lowStockProducts)]);
+      rows.push(["Botanical Categories", String(stats.totalCategories)]);
+      rows.push(["Registered Customers", String(stats.totalCustomers)]);
+      rows.push(["Active Campaigns", String(stats.activeCampaigns)]);
+      rows.push([]);
+      rows.push(["RECENT WEBSITE ORDERS"]);
+      rows.push(["Order Number", "Customer", "Phone", "Items", "Total (INR)", "Payment Status", "Order Status"]);
+      (stats.recentOrders || []).forEach((o: any) => {
+        rows.push([
+          o.orderNumber,
+          o.customerName,
+          o.customerPhone || "",
+          String(o.items?.length || 0),
+          String(o.total || 0),
+          o.paymentStatus,
+          o.orderStatus,
+        ]);
+      });
+      rows.push([]);
+    }
+
+    if (scope === "all" || scope === "instore") {
+      const ins = stats.inStore || {};
+      rows.push(["=== IN STORE OVERVIEW ==="]);
+      rows.push(["Metric", "Value"]);
+      rows.push(["Active Retail Branches", `${ins.activeBranches || 0} / ${ins.totalBranches || 0}`]);
+      rows.push(["In-Store Collected Revenue (INR)", String(ins.collectedRevenue || 0)]);
+      rows.push(["In-Store On-Counter Revenue (INR)", String(ins.onStoreRevenue || 0)]);
+      rows.push(["Credit Collected (INR)", String(ins.creditCollected || 0)]);
+      rows.push(["Credit Pending (INR)", String(ins.creditPending || 0)]);
+      rows.push(["Total In-Store & Credit Bills", String(ins.totalBills || 0)]);
+      rows.push(["Cash Sales (INR)", String(ins.cashRevenue || 0)]);
+      rows.push(["UPI Sales (INR)", String(ins.upiRevenue || 0)]);
+      rows.push(["Card Sales (INR)", String(ins.cardRevenue || 0)]);
+      rows.push(["Branch Low Stock Alerts", String(ins.lowStockCount || 0)]);
+      rows.push([]);
+      rows.push(["BRANCH PERFORMANCE"]);
+      rows.push(["Code", "Branch Name", "City", "Bills", "Collected Revenue (INR)", "Low Stock Count"]);
+      (ins.branchOverview || []).forEach((b: any) => {
+        rows.push([b.code, b.name, b.city, String(b.billsCount || 0), String(b.collectedRevenue || 0), String(b.lowStockCount || 0)]);
+      });
+      rows.push([]);
+      rows.push(["RECENT IN-STORE & CREDIT BILLS"]);
+      rows.push(["Invoice", "Branch", "Customer", "Type", "Payment", "Total (INR)"]);
+      (ins.recentSales || []).forEach((s: any) => {
+        rows.push([
+          s.invoiceNumber,
+          s.branchCode || s.branchName || "-",
+          s.customerName || "Walk-in Customer",
+          s.saleType === "CREDIT" ? "Credit" : "In Store",
+          s.paymentMethod,
+          String(s.total || 0),
+        ]);
+      });
+    }
+
+    const csv = "\uFEFF" + rows.map((r) => r.map(escapeCsvCell).join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `trinayaa_${scope}_overview_${dateStr}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    toast.success(`Downloaded ${scope.toUpperCase()} Excel (CSV) report`);
+  };
+
+  const downloadOverviewPdf = (scope: "all" | "website" | "instore") => {
+    if (!stats) return;
+    const title =
+      scope === "website"
+        ? "Website Overview Report"
+        : scope === "instore"
+          ? "In Store Overview Report"
+          : "Trinayaa All Overview Report";
+    const ins = stats.inStore || {};
+    const win = window.open("", "_blank", "width=960,height=720");
+    if (!win) {
+      toast.error("Please allow pop-ups to export PDF");
+      return;
+    }
+
+    const websiteSection =
+      scope === "all" || scope === "website"
+        ? `
+          <h2>Website Summary</h2>
+          <div class="grid">
+            <div class="card"><div class="lbl">Verified Revenue</div><div class="val">₹${Number(stats.totalRevenue || 0).toLocaleString("en-IN")}</div></div>
+            <div class="card"><div class="lbl">Website Orders</div><div class="val">${stats.totalOrders} (${stats.pendingOrders} pending)</div></div>
+            <div class="card"><div class="lbl">Total Products</div><div class="val">${stats.totalProducts} (${stats.activeProducts} published)</div></div>
+            <div class="card"><div class="lbl">Customers / Low Stock</div><div class="val">${stats.totalCustomers} / ${stats.lowStockProducts}</div></div>
+          </div>
+          <h3>Recent Website Orders</h3>
+          <table>
+            <thead><tr><th>Order #</th><th>Customer</th><th>Amount</th><th>Payment</th><th>Status</th></tr></thead>
+            <tbody>
+              ${(stats.recentOrders || [])
+                .map(
+                  (o: any) =>
+                    `<tr><td>${o.orderNumber}</td><td>${o.customerName}</td><td>₹${o.total}</td><td>${o.paymentStatus}</td><td>${o.orderStatus}</td></tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        `
+        : "";
+
+    const inStoreSection =
+      scope === "all" || scope === "instore"
+        ? `
+          <h2>In Store Summary</h2>
+          <div class="grid">
+            <div class="card"><div class="lbl">In-Store Collected</div><div class="val">₹${Number(ins.collectedRevenue || 0).toLocaleString("en-IN")}</div></div>
+            <div class="card"><div class="lbl">In-Store &amp; Credit Bills</div><div class="val">${ins.totalBills || 0} (Pending Credit ₹${Number(ins.creditPending || 0).toLocaleString("en-IN")})</div></div>
+            <div class="card"><div class="lbl">Active Branches</div><div class="val">${ins.activeBranches || 0} / ${ins.totalBranches || 0}</div></div>
+            <div class="card"><div class="lbl">Cash / UPI / Card</div><div class="val">₹${Number(ins.cashRevenue || 0).toLocaleString("en-IN")} / ₹${Number(ins.upiRevenue || 0).toLocaleString("en-IN")} / ₹${Number(ins.cardRevenue || 0).toLocaleString("en-IN")}</div></div>
+          </div>
+          <h3>Branch Performance</h3>
+          <table>
+            <thead><tr><th>Code</th><th>Branch</th><th>City</th><th>Bills</th><th>Collected Revenue</th><th>Low Stock</th></tr></thead>
+            <tbody>
+              ${(ins.branchOverview || [])
+                .map(
+                  (b: any) =>
+                    `<tr><td>${b.code}</td><td>${b.name}</td><td>${b.city}</td><td>${b.billsCount}</td><td>₹${Number(b.collectedRevenue || 0).toLocaleString("en-IN")}</td><td>${b.lowStockCount}</td></tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+          <h3>Recent In-Store &amp; Credit Bills</h3>
+          <table>
+            <thead><tr><th>Invoice</th><th>Branch</th><th>Customer</th><th>Type</th><th>Payment</th><th>Amount</th></tr></thead>
+            <tbody>
+              ${(ins.recentSales || [])
+                .map(
+                  (s: any) =>
+                    `<tr><td>${s.invoiceNumber}</td><td>${s.branchCode || "-"}</td><td>${s.customerName || "Walk-in"}</td><td>${s.saleType === "CREDIT" ? "Credit" : "In Store"}</td><td>${s.paymentMethod}</td><td>₹${Number(s.total || 0).toLocaleString("en-IN")}</td></tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        `
+        : "";
+
+    win.document.write(`<!DOCTYPE html>
+      <html>
+        <head>
+          <title>${title}</title>
+          <style>
+            body { font-family: Arial, sans-serif; padding: 24px; color: #0f172a; font-size: 12px; }
+            h1 { color: #123D28; margin: 0 0 4px; font-size: 20px; }
+            .sub { color: #64748b; margin-bottom: 16px; font-size: 11px; }
+            h2 { color: #123D28; border-bottom: 2px solid #123D28; padding-bottom: 4px; margin-top: 20px; font-size: 14px; }
+            h3 { margin: 14px 0 6px; font-size: 12px; color: #334155; }
+            .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; }
+            .card { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px; }
+            .lbl { font-size: 10px; color: #64748b; text-transform: uppercase; }
+            .val { font-size: 13px; font-weight: bold; margin-top: 4px; }
+            table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 11px; }
+            th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+            th { background: #f1f5f9; color: #334155; }
+          </style>
+        </head>
+        <body>
+          <h1>TRINAYAA — ${title}</h1>
+          <div class="sub">Generated on ${new Date().toLocaleString("en-IN")}</div>
+          ${websiteSection}
+          ${inStoreSection}
+          <script>window.onload = () => { window.print(); };</script>
+        </body>
+      </html>`);
+    win.document.close();
+  };
 
   // Compute active tab from URL path
   const activeTab: AdminTab = useMemo(() => {
@@ -114,6 +313,7 @@ export default function AdminDashboard() {
     if (location.startsWith("/admin/certificates")) return "certificates";
     if (location.startsWith("/admin/rewards")) return "rewards";
     if (location.startsWith("/admin/customers")) return "customers";
+    if (location.startsWith("/admin/files-billings") || location.startsWith("/admin/files_billings")) return "files_billings";
     if (location.startsWith("/admin/offers")) return "offers";
     if (location.startsWith("/admin/import")) return "import";
     if (location.startsWith("/admin/content")) return "content";
@@ -143,6 +343,8 @@ export default function AdminDashboard() {
       setLocation("/admin/delivery-rates");
     } else if (tab === "income_split") {
       setLocation("/admin/income-split");
+    } else if (tab === "files_billings") {
+      setLocation("/admin/files-billings");
     } else {
       setLocation(`/admin/${tab}`);
     }
@@ -725,6 +927,13 @@ export default function AdminDashboard() {
       ],
     },
     {
+      dashboard: "store_customer" as AdminDashboardMode,
+      groupTitle: "Files & Billings",
+      items: [
+        { id: "files_billings" as AdminTab, label: "Files & Billings", icon: FolderOpen },
+      ],
+    },
+    {
       dashboard: "ops_revenue_content" as AdminDashboardMode,
       groupTitle: "Revenue & Splits",
       items: [
@@ -777,7 +986,15 @@ export default function AdminDashboard() {
   const tabContext = useMemo(() => {
     switch (activeTab) {
       case "overview":
-        return { group: "Overview", title: "Dashboard Overview" };
+        return {
+          group: "Overview",
+          title:
+            overviewScope === "website"
+              ? "Website Overview"
+              : overviewScope === "instore"
+                ? "In Store Overview"
+                : "Trinayaa Overview",
+        };
       case "products":
         return { group: "Store Management", title: `Products Catalogue (${products.length})` };
       case "categories":
@@ -798,6 +1015,8 @@ export default function AdminDashboard() {
         return { group: "Store Management", title: "Bulk Product Import / Export" };
       case "customers":
         return { group: "Customer Management", title: "Customer 360 Profiles" };
+      case "files_billings":
+        return { group: "Files & Billings", title: "Files & Billings Vault" };
       case "enquiries":
         return { group: "Customer Management", title: "B2B Wholesale Enquiries" };
       case "helpdesk":
@@ -1120,7 +1339,36 @@ export default function AdminDashboard() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
+            {/* 3 Overview Scope Buttons before Customer Storefront (Dashboard Overview only) */}
+            {activeTab === "overview" && (
+              <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200/90">
+                {(
+                  [
+                    { key: "all", label: "All" },
+                    { key: "website", label: "Website" },
+                    { key: "instore", label: "In Store" },
+                  ] as const
+                ).map((btn) => {
+                  const isSelected = overviewScope === btn.key;
+                  return (
+                    <button
+                      key={btn.key}
+                      type="button"
+                      onClick={() => setOverviewScope(btn.key)}
+                      className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        isSelected
+                          ? "bg-[#123D28] text-white shadow-xs"
+                          : "text-slate-600 hover:text-[#123D28] hover:bg-white/70"
+                      }`}
+                    >
+                      {btn.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <button
               onClick={() => {
                 refetchStats();
@@ -1151,12 +1399,278 @@ export default function AdminDashboard() {
 
         {/* Tab Content */}
         <main className="p-6">
+          {(currentUser?.role || "").toUpperCase() === "ADMIN" && (
+            <div
+              className={`mb-4 px-4 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
+                activeTab === "orders"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                  : "bg-amber-50 border-amber-200 text-amber-950"
+              }`}
+            >
+              <span>
+                {activeTab === "orders"
+                  ? "Member / Manager Mode: Billing (Invoices, Slips, Challans, Stickers) & Tracking updates are enabled."
+                  : "Member / Manager Mode (Read-Only): You can view all dashboards. Write access is restricted to Super Admin (Billing & Tracking only)."}
+              </span>
+              <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white/80 border border-current/20 shrink-0">
+                ROLE: ADMIN
+              </span>
+            </div>
+          )}
           {/* ========================================== */}
-          {/* 1. OVERVIEW DASHBOARD */}
+          {/* 1. OVERVIEW DASHBOARD (ALL / WEBSITE / IN STORE) */}
           {/* ========================================== */}
           {activeTab === "overview" && stats && (
+            <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 mb-5 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs font-bold text-[#123D28] flex items-center gap-2">
+                <Download size={14} />
+                <span>Download Separate Overview Reports (PDF / Excel)</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                {(
+                  [
+                    { key: "all", label: "All (Trinayaa)" },
+                    { key: "website", label: "Website" },
+                    { key: "instore", label: "In Store" },
+                  ] as const
+                ).map((item) => (
+                  <div
+                    key={item.key}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#F8FAFC] border border-slate-200 text-[11px]"
+                  >
+                    <span className="font-bold text-[#0F172A] mr-1">{item.label}:</span>
+                    <button
+                      type="button"
+                      onClick={() => downloadOverviewPdf(item.key)}
+                      className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-bold cursor-pointer"
+                    >
+                      PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => downloadOverviewExcel(item.key)}
+                      className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold cursor-pointer"
+                    >
+                      Excel
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "overview" && stats && overviewScope === "instore" && (
             <div className="space-y-6">
-              {/* Primary 11 Metric Cards */}
+              {/* In-Store Primary KPI Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-xs">
+                  <div className="flex items-center justify-between text-slate-500 mb-2 text-xs font-semibold">
+                    <span>Active Retail Branches</span>
+                    <div className="w-8 h-8 rounded-lg bg-emerald-50 text-[#123D28] flex items-center justify-center">
+                      <Store size={16} />
+                    </div>
+                  </div>
+                  <div className="text-3xl font-extrabold tracking-tight text-slate-900">
+                    {stats.inStore?.activeBranches || 0}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-2">
+                    Out of {stats.inStore?.totalBranches || 0} total branches
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-xs">
+                  <div className="flex items-center justify-between text-slate-500 mb-2 text-xs font-semibold">
+                    <span>In-Store Collected Revenue</span>
+                    <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
+                      <DollarSign size={16} />
+                    </div>
+                  </div>
+                  <div className="text-3xl font-extrabold tracking-tight text-slate-900">
+                    ₹{(stats.inStore?.collectedRevenue || 0).toLocaleString("en-IN")}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-2">
+                    In-Store ₹{(stats.inStore?.onStoreRevenue || 0).toLocaleString("en-IN")} · Credit Paid ₹{(stats.inStore?.creditCollected || 0).toLocaleString("en-IN")}
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-xs">
+                  <div className="flex items-center justify-between text-slate-500 mb-2 text-xs font-semibold">
+                    <span>In-Store &amp; Credit Bills</span>
+                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
+                      <Receipt size={16} />
+                    </div>
+                  </div>
+                  <div className="text-3xl font-extrabold tracking-tight text-slate-900">
+                    {stats.inStore?.totalBills || 0}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-2">
+                    {stats.inStore?.onStoreBills || 0} In-Store · {stats.inStore?.creditBills || 0} Credit (Pending ₹{(stats.inStore?.creditPending || 0).toLocaleString("en-IN")})
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-xs">
+                  <div className="flex items-center justify-between text-slate-500 mb-2 text-xs font-semibold">
+                    <span>Branch Low Stock Alerts</span>
+                    <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-700 flex items-center justify-center">
+                      <AlertTriangle size={16} />
+                    </div>
+                  </div>
+                  <div className="text-3xl font-extrabold tracking-tight text-rose-700">
+                    {stats.inStore?.lowStockCount || 0}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-2">Branch SKUs at or below threshold</div>
+                </div>
+              </div>
+
+              {/* Payment Mode Breakdown */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-xs">
+                  <div className="text-slate-500 text-xs font-semibold mb-1">In-Store Cash Sales</div>
+                  <div className="text-2xl font-bold text-slate-900">
+                    ₹{(stats.inStore?.cashRevenue || 0).toLocaleString("en-IN")}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">Counter cash collections</div>
+                </div>
+                <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-xs">
+                  <div className="text-slate-500 text-xs font-semibold mb-1">In-Store UPI Sales</div>
+                  <div className="text-2xl font-bold text-slate-900">
+                    ₹{(stats.inStore?.upiRevenue || 0).toLocaleString("en-IN")}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">Counter UPI &amp; QR payments</div>
+                </div>
+                <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-xs">
+                  <div className="text-slate-500 text-xs font-semibold mb-1">In-Store Card Sales</div>
+                  <div className="text-2xl font-bold text-slate-900">
+                    ₹{(stats.inStore?.cardRevenue || 0).toLocaleString("en-IN")}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">Counter card terminal</div>
+                </div>
+              </div>
+
+              {/* Branch Overview & Low Stock */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs">
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="font-serif text-base font-bold text-[#123D28]">Branch Performance</h3>
+                    <button
+                      onClick={() => navigateToTab("retail_ops")}
+                      className="text-xs font-bold text-[#123D28] hover:text-[#AE6A2B]"
+                    >
+                      Manage Branches &rarr;
+                    </button>
+                  </div>
+                  {(!stats.inStore?.branchOverview || stats.inStore.branchOverview.length === 0) ? (
+                    <p className="text-xs text-[#6C7167] py-4 text-center">No active branches found.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {stats.inStore.branchOverview.map((b: any) => (
+                        <div
+                          key={b.id}
+                          className="flex items-center justify-between p-2.5 bg-[#FBF8F0]/60 border border-[#DEDFD5] rounded-lg text-xs"
+                        >
+                          <div>
+                            <span className="font-mono font-bold text-[#123D28] mr-2">{b.code}</span>
+                            <span className="font-semibold text-[#123D28]">{b.name}</span>
+                            <span className="text-[10px] text-[#6C7167] ml-1.5">({b.city})</span>
+                          </div>
+                          <div className="text-right">
+                            <span className="font-bold text-[#123D28]">₹{Number(b.collectedRevenue || 0).toLocaleString("en-IN")}</span>
+                            <span className="text-[#6C7167] text-[10px] ml-2">({b.billsCount} bills · {b.lowStockCount} low)</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs">
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="font-serif text-base font-bold text-[#123D28] flex items-center gap-2">
+                      <AlertTriangle size={16} className="text-amber-600" /> Branch Low Stock Alerts
+                    </h3>
+                    <button
+                      onClick={() => navigateToTab("retail_ops")}
+                      className="text-xs font-bold text-[#123D28] hover:text-[#AE6A2B]"
+                    >
+                      Branch Stock &rarr;
+                    </button>
+                  </div>
+                  {(!stats.inStore?.lowStockAlerts || stats.inStore.lowStockAlerts.length === 0) ? (
+                    <p className="text-xs text-[#6C7167] py-4 text-center">All branch stocks are healthy.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {stats.inStore.lowStockAlerts.map((item: any) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between p-2.5 bg-amber-50/60 border border-amber-200/80 rounded-lg text-xs"
+                        >
+                          <div>
+                            <span className="font-mono text-[10px] font-bold text-emerald-800 mr-1.5">{item.branchCode}</span>
+                            <span className="font-mono font-bold text-[#123D28] mr-1.5">{item.sku}</span>
+                            <span className="font-semibold text-[#123D28]">{item.nameEn}</span>
+                          </div>
+                          <span className="px-2 py-0.5 rounded font-bold bg-amber-200 text-amber-900">
+                            {item.stock} left
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Recent In-Store Bills */}
+              <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="font-serif text-lg font-bold text-[#123D28]">Recent In-Store &amp; Credit Bills</h3>
+                  <button
+                    onClick={() => navigateToTab("retail_ops")}
+                    className="text-xs font-bold text-[#123D28] hover:text-[#AE6A2B] flex items-center gap-1"
+                  >
+                    Open Retail &amp; Branches <ArrowRight size={13} />
+                  </button>
+                </div>
+                {(!stats.inStore?.recentSales || stats.inStore.recentSales.length === 0) ? (
+                  <p className="text-xs text-[#6C7167] py-6 text-center">No in-store bills recorded yet.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#DEDFD5] text-[#6C7167] font-semibold">
+                          <th className="py-2.5 px-3">Invoice</th>
+                          <th className="py-2.5 px-3">Branch</th>
+                          <th className="py-2.5 px-3">Customer</th>
+                          <th className="py-2.5 px-3">Type</th>
+                          <th className="py-2.5 px-3">Payment</th>
+                          <th className="py-2.5 px-3 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#DEDFD5]">
+                        {stats.inStore.recentSales.map((s: any) => (
+                          <tr key={s.id} className="hover:bg-[#FBF8F0]/60">
+                            <td className="py-2.5 px-3 font-mono font-bold text-[#123D28]">{s.invoiceNumber}</td>
+                            <td className="py-2.5 px-3">{s.branchCode || s.branchName || "-"}</td>
+                            <td className="py-2.5 px-3 font-semibold">{s.customerName || "Walk-in Customer"}</td>
+                            <td className="py-2.5 px-3">
+                              <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">
+                                {s.saleType === "CREDIT" ? "Credit" : "In Store"}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3">{s.paymentMethod}</td>
+                            <td className="py-2.5 px-3 text-right font-bold">₹{Number(s.total || 0).toLocaleString("en-IN")}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "overview" && stats && overviewScope !== "instore" && (
+            <div className="space-y-6">
+              {/* Primary Metric Cards (Trinayaa Combined when "all", Website-only when "website") */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-xs hover:shadow-md transition-shadow">
                   <div className="flex items-center justify-between text-slate-500 mb-2 text-xs font-semibold">
@@ -1174,28 +1688,46 @@ export default function AdminDashboard() {
 
                 <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-xs hover:shadow-md transition-shadow">
                   <div className="flex items-center justify-between text-slate-500 mb-2 text-xs font-semibold">
-                    <span>Verified Revenue</span>
+                    <span>{overviewScope === "all" ? "Total Trinayaa Revenue" : "Website Verified Revenue"}</span>
                     <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
                       <DollarSign size={16} />
                     </div>
                   </div>
                   <div className="text-3xl font-extrabold tracking-tight text-slate-900">
-                    ₹{stats.totalRevenue.toLocaleString("en-IN")}
+                    ₹{(
+                      overviewScope === "all"
+                        ? stats.totalRevenue + (stats.inStore?.collectedRevenue || 0)
+                        : stats.totalRevenue
+                    ).toLocaleString("en-IN")}
                   </div>
-                  <div className="text-xs text-slate-500 mt-2">From verified gateway payments</div>
+                  <div className="text-xs text-slate-500 mt-2">
+                    {overviewScope === "all"
+                      ? `Website ₹${stats.totalRevenue.toLocaleString("en-IN")} · In-Store ₹${(stats.inStore?.collectedRevenue || 0).toLocaleString("en-IN")}`
+                      : "From verified gateway payments"}
+                  </div>
                 </div>
 
                 <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-xs hover:shadow-md transition-shadow">
                   <div className="flex items-center justify-between text-slate-500 mb-2 text-xs font-semibold">
-                    <span>Total Orders</span>
+                    <span>{overviewScope === "all" ? "Total Orders & In-Store Bills" : "Website Orders"}</span>
                     <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
                       <ShoppingBag size={16} />
                     </div>
                   </div>
-                  <div className="text-3xl font-extrabold tracking-tight text-slate-900">{stats.totalOrders}</div>
+                  <div className="text-3xl font-extrabold tracking-tight text-slate-900">
+                    {overviewScope === "all"
+                      ? stats.totalOrders + (stats.inStore?.totalBills || 0)
+                      : stats.totalOrders}
+                  </div>
                   <div className="text-xs text-slate-500 mt-2 flex items-center gap-1.5">
-                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-700">{stats.pendingOrders} pending</span>
-                    <span>· {stats.completedOrders} completed</span>
+                    {overviewScope === "all" ? (
+                      <span>{stats.totalOrders} website · {stats.inStore?.totalBills || 0} in-store</span>
+                    ) : (
+                      <>
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-700">{stats.pendingOrders} pending</span>
+                        <span>· {stats.completedOrders} completed</span>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -1206,8 +1738,16 @@ export default function AdminDashboard() {
                       <AlertTriangle size={16} />
                     </div>
                   </div>
-                  <div className="text-3xl font-extrabold tracking-tight text-rose-700">{stats.lowStockProducts}</div>
-                  <div className="text-xs text-slate-500 mt-2">Items with stock &lt; 10 units</div>
+                  <div className="text-3xl font-extrabold tracking-tight text-rose-700">
+                    {overviewScope === "all"
+                      ? stats.lowStockProducts + (stats.inStore?.lowStockCount || 0)
+                      : stats.lowStockProducts}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-2">
+                    {overviewScope === "all"
+                      ? `${stats.lowStockProducts} website · ${stats.inStore?.lowStockCount || 0} branch`
+                      : "Items with stock < 10 units"}
+                  </div>
                 </div>
               </div>
 
@@ -2967,6 +3507,7 @@ export default function AdminDashboard() {
           {activeTab === "delivery_rates" && <DeliveryRatesAdminTab />}
           {activeTab === "admins" && <AdminUsersTab />}
           {activeTab === "income_split" && <IncomeSplitTab />}
+          {activeTab === "files_billings" && <FilesBillingsTab />}
           {activeTab === "retail_ops" && <RetailOpsTab />}
           {activeTab === "retail_finance" && <RetailFinanceTab />}
           {activeTab === "payables" && <PayablesAdminTab />}

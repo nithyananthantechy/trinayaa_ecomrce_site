@@ -2311,11 +2311,12 @@ addresses: router({
           const defaultConfig = {
             baseMode: "NET_COLLECTED" as const,
             customBaseAmount: 0,
+            customSecondCategories: [] as string[],
             rules: [
-              { id: "owner_1", name: "Owner 1 Share", category: "Owner Split", percentage: 25, notes: "Partner A profit share" },
-              { id: "owner_2", name: "Owner 2 Share", category: "Owner Split", percentage: 25, notes: "Partner B profit share" },
-              { id: "raw_product", name: "Raw Product & Sourcing", category: "Raw Product", percentage: 30, notes: "Seeds, herbs, powders & milling" },
-              { id: "franchise", name: "Franchise / Branch Split", category: "Franchise", percentage: 20, notes: "Retail branch & franchise allocation" },
+              { id: "owner_1", name: "Owner 1 Share", category: "Owner Split", isTrinayaa: true, secondCategory: "", percentage: 25, notes: "Partner A profit share" },
+              { id: "owner_2", name: "Owner 2 Share", category: "Owner Split", isTrinayaa: true, secondCategory: "", percentage: 25, notes: "Partner B profit share" },
+              { id: "raw_product", name: "Raw Product & Sourcing", category: "Raw Product", isTrinayaa: false, secondCategory: "Raw Products", percentage: 30, notes: "Seeds, herbs, powders & milling" },
+              { id: "franchise", name: "Franchise / Branch Split", category: "Franchise", isTrinayaa: false, secondCategory: "Franchise", percentage: 20, notes: "Retail branch & franchise allocation" },
             ],
           };
 
@@ -2328,7 +2329,12 @@ addresses: router({
                 config = {
                   baseMode: parsed.baseMode || "NET_COLLECTED",
                   customBaseAmount: Number(parsed.customBaseAmount || 0),
-                  rules: parsed.rules,
+                  customSecondCategories: Array.isArray(parsed.customSecondCategories) ? parsed.customSecondCategories : [],
+                  rules: parsed.rules.map((r: any) => ({
+                    ...r,
+                    isTrinayaa: r.isTrinayaa !== undefined ? Boolean(r.isTrinayaa) : !["Raw Product", "Franchise"].includes(r.category),
+                    secondCategory: r.secondCategory !== undefined ? r.secondCategory : (r.category === "Raw Product" ? "Raw Products" : r.category === "Franchise" ? "Franchise" : ""),
+                  })),
                 };
               }
             } catch {
@@ -2376,12 +2382,15 @@ addresses: router({
           z.object({
             baseMode: z.enum(["NET_COLLECTED", "TOTAL_COLLECTED", "TOTAL_GROSS", "CUSTOM"]),
             customBaseAmount: z.number().min(0).default(0),
+            customSecondCategories: z.array(z.string()).optional().default([]),
             rules: z
               .array(
                 z.object({
                   id: z.string().min(1),
                   name: z.string().trim().min(1, "Split name is required"),
-                  category: z.string().trim().default("Custom"),
+                  category: z.string().trim().optional().default("Custom"),
+                  isTrinayaa: z.boolean().optional().default(true),
+                  secondCategory: z.string().optional().default(""),
                   percentage: z.number().min(0).max(100),
                   notes: z.string().optional().default(""),
                 })
@@ -2397,6 +2406,81 @@ addresses: router({
             `Updated income/profit split config (${input.rules.length} rules, mode=${input.baseMode})`
           );
           return input;
+        }),
+    }),
+
+    // --- FILES & BILLINGS VAULT ---
+    filesBillings: router({
+      list: adminProcedure
+        .input(
+          z
+            .object({
+              financialYear: z.string().optional(),
+              month: z.string().optional(),
+              search: z.string().optional(),
+            })
+            .optional()
+        )
+        .query(async ({ input }) => {
+          return db.adminFilesBillingsRepo.list(input);
+        }),
+
+      create: adminProcedure
+        .input(
+          z.object({
+            financialYear: z.string().min(2),
+            month: z.string().min(2),
+            title: z.string().min(1, "Document title is required"),
+            description: z.string().optional().default(""),
+            filingStatus: z.enum(["FILED", "PENDING"]).default("PENDING"),
+            fileName: z.string().optional().default(""),
+            fileType: z.string().optional().default(""),
+            fileData: z.string().optional().default(""),
+          })
+        )
+        .mutation(async ({ input, ctx }) => {
+          const doc = db.adminFilesBillingsRepo.create({
+            ...input,
+            createdBy: ctx.user.name || "Admin",
+          });
+          db.auditLogsRepo.log(
+            ctx.user.name || "Admin",
+            "CREATE_FILE_BILLING",
+            `Added document "${doc?.title}" (${doc?.financialYear} - ${doc?.month})`
+          );
+          return doc;
+        }),
+
+      updateStatus: adminProcedure
+        .input(
+          z.object({
+            id: z.string(),
+            filingStatus: z.enum(["FILED", "PENDING"]),
+          })
+        )
+        .mutation(async ({ input, ctx }) => {
+          const updated = db.adminFilesBillingsRepo.updateStatus(input.id, input.filingStatus);
+          if (!updated) throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
+          db.auditLogsRepo.log(
+            ctx.user.name || "Admin",
+            "UPDATE_FILE_BILLING_STATUS",
+            `Marked "${updated.title}" as ${updated.filingStatus}`
+          );
+          return updated;
+        }),
+
+      delete: adminProcedure
+        .input(z.object({ id: z.string() }))
+        .mutation(async ({ input, ctx }) => {
+          const existing = db.adminFilesBillingsRepo.getById(input.id);
+          if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
+          const ok = db.adminFilesBillingsRepo.delete(input.id);
+          db.auditLogsRepo.log(
+            ctx.user.name || "Admin",
+            "DELETE_FILE_BILLING",
+            `Deleted document "${existing.title}"`
+          );
+          return { deleted: ok };
         }),
     }),
 

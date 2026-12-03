@@ -16,6 +16,7 @@ import {
   Calendar,
   AlertTriangle,
   CheckCircle2,
+  Layers,
 } from "lucide-react";
 
 type BaseMode = "NET_COLLECTED" | "TOTAL_COLLECTED" | "TOTAL_GROSS" | "CUSTOM";
@@ -24,9 +25,13 @@ interface SplitRule {
   id: string;
   name: string;
   category: string;
+  isTrinayaa: boolean;
+  secondCategory: string;
   percentage: number;
   notes: string;
 }
+
+const DEFAULT_SECOND_CATEGORIES = ["Raw Products", "Franchise"];
 
 const formatINR = (val: number) =>
   `₹${Math.round(Number(val || 0)).toLocaleString("en-IN")}`;
@@ -60,6 +65,9 @@ export default function IncomeSplitTab() {
 
   const [baseMode, setBaseMode] = useState<BaseMode>("NET_COLLECTED");
   const [customBaseAmount, setCustomBaseAmount] = useState<number>(0);
+  const [customSecondCategories, setCustomSecondCategories] = useState<string[]>([]);
+  const [addingNewCatForRuleId, setAddingNewCatForRuleId] = useState<string | null>(null);
+  const [newCatInput, setNewCatInput] = useState("");
   const [rules, setRules] = useState<SplitRule[]>([]);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
@@ -67,11 +75,18 @@ export default function IncomeSplitTab() {
     if (data?.config && !hasUnsavedChanges) {
       setBaseMode(data.config.baseMode as BaseMode);
       setCustomBaseAmount(Number(data.config.customBaseAmount || 0));
+      setCustomSecondCategories(
+        Array.isArray((data.config as any).customSecondCategories)
+          ? (data.config as any).customSecondCategories
+          : []
+      );
       setRules(
         data.config.rules.map((r: any) => ({
           id: r.id,
           name: r.name,
           category: r.category || "Custom",
+          isTrinayaa: r.isTrinayaa !== undefined ? Boolean(r.isTrinayaa) : true,
+          secondCategory: r.secondCategory || "",
           percentage: Number(r.percentage || 0),
           notes: r.notes || "",
         }))
@@ -79,9 +94,19 @@ export default function IncomeSplitTab() {
     }
   }, [data?.config, hasUnsavedChanges]);
 
+  const allSecondCategories = useMemo(() => {
+    const merged = [...DEFAULT_SECOND_CATEGORIES, ...customSecondCategories];
+    rules.forEach((r) => {
+      if (r.secondCategory && !merged.includes(r.secondCategory)) {
+        merged.push(r.secondCategory);
+      }
+    });
+    return merged;
+  }, [customSecondCategories, rules]);
+
   const saveConfigMutation = trpc.admin.incomeSplit.saveConfig.useMutation({
     onSuccess: () => {
-      toast.success("Income & profit split configuration saved");
+      toast.success("Trinayaa income & split configuration saved");
       setHasUnsavedChanges(false);
       refetch();
     },
@@ -106,6 +131,16 @@ export default function IncomeSplitTab() {
     }
   }, [data, baseMode, customBaseAmount]);
 
+  const firstCategoryRules = useMemo(
+    () => rules.filter((r) => r.isTrinayaa),
+    [rules]
+  );
+
+  const secondCategoryRules = useMemo(
+    () => rules.filter((r) => Boolean(r.secondCategory)),
+    [rules]
+  );
+
   const totalPercentage = useMemo(
     () => rules.reduce((sum, r) => sum + (Number(r.percentage) || 0), 0),
     [rules]
@@ -124,13 +159,29 @@ export default function IncomeSplitTab() {
     setHasUnsavedChanges(true);
   };
 
-  const addRule = (preset?: Partial<SplitRule>) => {
+  const addFirstCategoryRule = () => {
     const newRule: SplitRule = {
       id: `split_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-      name: preset?.name || "New Split Allocation",
-      category: preset?.category || "Custom",
-      percentage: preset?.percentage ?? 10,
-      notes: preset?.notes || "",
+      name: "New Trinayaa Product / Share",
+      category: "Trinayaa",
+      isTrinayaa: true,
+      secondCategory: "",
+      percentage: 10,
+      notes: "",
+    };
+    setRules((prev) => [...prev, newRule]);
+    setHasUnsavedChanges(true);
+  };
+
+  const addSecondCategoryRule = () => {
+    const newRule: SplitRule = {
+      id: `split_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      name: "New 2nd Category Split",
+      category: "Raw Products",
+      isTrinayaa: false,
+      secondCategory: allSecondCategories[0] || "Raw Products",
+      percentage: 10,
+      notes: "",
     };
     setRules((prev) => [...prev, newRule]);
     setHasUnsavedChanges(true);
@@ -143,12 +194,26 @@ export default function IncomeSplitTab() {
 
   const applyTwoOwnerTemplate = () => {
     setRules([
-      { id: "owner_1", name: "Owner 1 Share", category: "Owner Split", percentage: 25, notes: "Partner A profit share" },
-      { id: "owner_2", name: "Owner 2 Share", category: "Owner Split", percentage: 25, notes: "Partner B profit share" },
-      { id: "raw_product", name: "Raw Product & Sourcing", category: "Raw Product", percentage: 30, notes: "Seeds, herbs, powders & milling" },
-      { id: "franchise", name: "Franchise / Branch Split", category: "Franchise", percentage: 20, notes: "Retail branch & franchise allocation" },
+      { id: "owner_1", name: "Owner 1 Share", category: "Owner Split", isTrinayaa: true, secondCategory: "", percentage: 25, notes: "Partner A profit share" },
+      { id: "owner_2", name: "Owner 2 Share", category: "Owner Split", isTrinayaa: true, secondCategory: "", percentage: 25, notes: "Partner B profit share" },
+      { id: "raw_product", name: "Raw Product & Sourcing", category: "Raw Product", isTrinayaa: false, secondCategory: "Raw Products", percentage: 30, notes: "Seeds, herbs, powders & milling" },
+      { id: "franchise", name: "Franchise / Branch Split", category: "Franchise", isTrinayaa: false, secondCategory: "Franchise", percentage: 20, notes: "Retail branch & franchise allocation" },
     ]);
     setHasUnsavedChanges(true);
+  };
+
+  const handleConfirmNewSecondCategory = (ruleId: string) => {
+    const trimmed = newCatInput.trim();
+    if (!trimmed) {
+      toast.error("Please enter a category name");
+      return;
+    }
+    if (!allSecondCategories.includes(trimmed)) {
+      setCustomSecondCategories((prev) => [...prev, trimmed]);
+    }
+    updateRule(ruleId, { secondCategory: trimmed, category: trimmed });
+    setAddingNewCatForRuleId(null);
+    setNewCatInput("");
   };
 
   const handleSave = () => {
@@ -167,13 +232,61 @@ export default function IncomeSplitTab() {
     saveConfigMutation.mutate({
       baseMode,
       customBaseAmount: Number(customBaseAmount || 0),
+      customSecondCategories,
       rules: rules.map((r) => ({
         ...r,
         name: r.name.trim(),
+        category: r.secondCategory || (r.isTrinayaa ? "Trinayaa" : "Custom"),
         percentage: Number(r.percentage || 0),
       })),
     });
   };
+
+  const renderSecondCategorySelect = (rule: SplitRule) => (
+    <div className="space-y-1">
+      <select
+        value={addingNewCatForRuleId === rule.id ? "__ADD_NEW__" : rule.secondCategory}
+        onChange={(e) => {
+          const val = e.target.value;
+          if (val === "__ADD_NEW__") {
+            setAddingNewCatForRuleId(rule.id);
+            setNewCatInput("");
+          } else {
+            setAddingNewCatForRuleId(null);
+            updateRule(rule.id, { secondCategory: val, category: val || "Trinayaa" });
+          }
+        }}
+        className="w-full p-1.5 border border-[#CBD5E1] rounded bg-white text-[#0F172A] font-medium"
+      >
+        <option value="">None (1st Category Only)</option>
+        {allSecondCategories.map((cat) => (
+          <option key={cat} value={cat}>
+            {cat}
+          </option>
+        ))}
+        <option value="__ADD_NEW__">+ Add New...</option>
+      </select>
+      {addingNewCatForRuleId === rule.id && (
+        <div className="flex items-center gap-1">
+          <input
+            type="text"
+            value={newCatInput}
+            onChange={(e) => setNewCatInput(e.target.value)}
+            placeholder="New category name"
+            className="w-full p-1 border border-[#123D28] rounded bg-white text-[11px]"
+            autoFocus
+          />
+          <button
+            type="button"
+            onClick={() => handleConfirmNewSecondCategory(rule.id)}
+            className="px-2 py-1 rounded bg-[#123D28] text-white text-[10px] font-bold cursor-pointer shrink-0"
+          >
+            Add
+          </button>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="space-y-6 font-sans text-xs">
@@ -187,7 +300,7 @@ export default function IncomeSplitTab() {
             </h2>
           </div>
           <p className="text-[#64748B] mt-0.5">
-            Combined revenue from Website orders, In-Store POS, and Credit collections, with configurable owner, raw-product, and franchise splits.
+            Combined revenue from Website orders, In-Store POS, and Credit collections, with Trinayaa 1st Category and 2nd Category splits.
           </p>
         </div>
 
@@ -253,7 +366,6 @@ export default function IncomeSplitTab() {
       ) : (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-            {/* 1. Total Collected Income */}
             <div className="bg-[#123D28] text-white rounded-2xl p-4 shadow-sm flex flex-col justify-between">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-200">
@@ -269,7 +381,6 @@ export default function IncomeSplitTab() {
               </div>
             </div>
 
-            {/* 2. Website Income */}
             <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-2xs flex flex-col justify-between">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
@@ -286,7 +397,6 @@ export default function IncomeSplitTab() {
               </div>
             </div>
 
-            {/* 3. In-Store POS Income */}
             <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-2xs flex flex-col justify-between">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
@@ -302,7 +412,6 @@ export default function IncomeSplitTab() {
               </div>
             </div>
 
-            {/* 4. Credit Sales & Collections */}
             <div className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-2xs flex flex-col justify-between">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
@@ -319,7 +428,6 @@ export default function IncomeSplitTab() {
               </div>
             </div>
 
-            {/* 5. Net Profit (After Expenses) */}
             <div className="bg-[#FAF8F2] border border-[#E2BA89] rounded-2xl p-4 shadow-2xs flex flex-col justify-between">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#7A1B28]">
@@ -379,18 +487,21 @@ export default function IncomeSplitTab() {
             </div>
           </div>
 
-          {/* Profit / Income Split Calculator */}
+          {/* BOX 1: TRINAYAA INCOME (1st Category: Trinayaa Tick Box) */}
           <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-2xs space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] pb-3">
               <div>
                 <div className="flex items-center gap-2">
                   <Calculator size={17} className="text-[#123D28]" />
                   <h3 className="font-serif font-bold text-base text-[#123D28]">
-                    Admin Income &amp; Profit Split Calculator
+                    Trinayaa Income
                   </h3>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                    1st Category · Trinayaa
+                  </span>
                 </div>
                 <p className="text-[#64748B] mt-0.5">
-                  Configure how total income or net profit is split across Owners, Raw Products, Franchise shares, or custom buckets.
+                  Tick <strong>Trinayaa</strong> for 1st Category items displayed here, or choose a <strong>2nd Category</strong> (Raw Products, Franchise, or Add New) to display in the 2nd Category box below.
                 </p>
               </div>
 
@@ -400,14 +511,14 @@ export default function IncomeSplitTab() {
                   onClick={applyTwoOwnerTemplate}
                   className="px-2.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-[#F1F5F9] font-semibold text-[#0F172A] cursor-pointer"
                 >
-                  Reset 2-Owner + Raw + Franchise
+                  Custom Split
                 </button>
                 <button
                   type="button"
-                  onClick={() => addRule({ name: "New Split", category: "Custom", percentage: 0 })}
+                  onClick={addFirstCategoryRule}
                   className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold flex items-center gap-1 cursor-pointer"
                 >
-                  <Plus size={13} /> Add Split Row
+                  <Plus size={13} /> Add 1st Category Row
                 </button>
                 <button
                   type="button"
@@ -480,13 +591,14 @@ export default function IncomeSplitTab() {
               </div>
             )}
 
-            {/* Split Rules Table */}
+            {/* 1st Category (Trinayaa) Table */}
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#E2E8F0] text-[11px] uppercase text-[#64748B]">
                     <th className="py-2 pr-2">Split Name</th>
-                    <th className="py-2 px-2">Category</th>
+                    <th className="py-2 px-2 whitespace-nowrap">1st Category</th>
+                    <th className="py-2 px-2">2nd Category</th>
                     <th className="py-2 px-2 w-28">Split %</th>
                     <th className="py-2 px-2 text-right">Calculated Share (₹)</th>
                     <th className="py-2 px-2">Notes</th>
@@ -494,72 +606,80 @@ export default function IncomeSplitTab() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F1F5F9]">
-                  {rules.map((rule) => {
-                    const shareAmount = (baseAmount * (Number(rule.percentage) || 0)) / 100;
-                    return (
-                      <tr key={rule.id} className="hover:bg-[#F8FAFC]">
-                        <td className="py-2 pr-2">
-                          <input
-                            type="text"
-                            value={rule.name}
-                            onChange={(e) => updateRule(rule.id, { name: e.target.value })}
-                            placeholder="e.g. Owner 1 Share"
-                            className="w-full p-1.5 border border-[#CBD5E1] rounded bg-white font-semibold text-[#0F172A]"
-                          />
-                        </td>
-                        <td className="py-2 px-2">
-                          <select
-                            value={rule.category}
-                            onChange={(e) => updateRule(rule.id, { category: e.target.value })}
-                            className="p-1.5 border border-[#CBD5E1] rounded bg-white text-[#0F172A]"
-                          >
-                            <option value="Owner Split">Owner Split</option>
-                            <option value="Raw Product">Raw Product</option>
-                            <option value="Franchise">Franchise</option>
-                            <option value="Operations">Operations</option>
-                            <option value="Reserve">Reserve Fund</option>
-                            <option value="Custom">Custom</option>
-                          </select>
-                        </td>
-                        <td className="py-2 px-2">
-                          <div className="relative">
+                  {firstCategoryRules.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-5 text-center text-[#64748B]">
+                        No 1st Category (Trinayaa) items selected. Click <strong>Add 1st Category Row</strong> or tick <strong>Trinayaa</strong> on a row below.
+                      </td>
+                    </tr>
+                  ) : (
+                    firstCategoryRules.map((rule) => {
+                      const shareAmount = (baseAmount * (Number(rule.percentage) || 0)) / 100;
+                      return (
+                        <tr key={rule.id} className="hover:bg-[#F8FAFC]">
+                          <td className="py-2 pr-2">
                             <input
-                              type="number"
-                              min={0}
-                              max={100}
-                              step="0.5"
-                              value={rule.percentage}
-                              onChange={(e) => updateRule(rule.id, { percentage: Number(e.target.value) || 0 })}
-                              className="w-full p-1.5 pr-6 border border-[#CBD5E1] rounded bg-white font-mono font-bold text-[#0F172A]"
+                              type="text"
+                              value={rule.name}
+                              onChange={(e) => updateRule(rule.id, { name: e.target.value })}
+                              placeholder="e.g. Owner 1 Share"
+                              className="w-full p-1.5 border border-[#CBD5E1] rounded bg-white font-semibold text-[#0F172A]"
                             />
-                            <span className="absolute right-2 top-1.5 text-[#64748B] font-bold">%</span>
-                          </div>
-                        </td>
-                        <td className="py-2 px-2 text-right font-mono font-bold text-[#123D28] text-sm">
-                          {formatINR(shareAmount)}
-                        </td>
-                        <td className="py-2 px-2">
-                          <input
-                            type="text"
-                            value={rule.notes}
-                            onChange={(e) => updateRule(rule.id, { notes: e.target.value })}
-                            placeholder="Optional note..."
-                            className="w-full p-1.5 border border-[#E2E8F0] rounded bg-[#F8FAFC] text-[#475569]"
-                          />
-                        </td>
-                        <td className="py-2 pl-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() => removeRule(rule.id)}
-                            className="p-1.5 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
-                            title="Remove row"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                          </td>
+                          <td className="py-2 px-2 whitespace-nowrap">
+                            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 font-bold text-[#123D28] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={rule.isTrinayaa}
+                                onChange={(e) => updateRule(rule.id, { isTrinayaa: e.target.checked })}
+                                className="w-3.5 h-3.5 accent-[#123D28] cursor-pointer"
+                              />
+                              <span>Trinayaa</span>
+                            </label>
+                          </td>
+                          <td className="py-2 px-2 min-w-[165px]">
+                            {renderSecondCategorySelect(rule)}
+                          </td>
+                          <td className="py-2 px-2">
+                            <div className="relative">
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                step="0.5"
+                                value={rule.percentage}
+                                onChange={(e) => updateRule(rule.id, { percentage: Number(e.target.value) || 0 })}
+                                className="w-full p-1.5 pr-6 border border-[#CBD5E1] rounded bg-white font-mono font-bold text-[#0F172A]"
+                              />
+                              <span className="absolute right-2 top-1.5 text-[#64748B] font-bold">%</span>
+                            </div>
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono font-bold text-[#123D28] text-sm">
+                            {formatINR(shareAmount)}
+                          </td>
+                          <td className="py-2 px-2">
+                            <input
+                              type="text"
+                              value={rule.notes}
+                              onChange={(e) => updateRule(rule.id, { notes: e.target.value })}
+                              placeholder="Optional note..."
+                              className="w-full p-1.5 border border-[#E2E8F0] rounded bg-[#F8FAFC] text-[#475569]"
+                            />
+                          </td>
+                          <td className="py-2 pl-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => removeRule(rule.id)}
+                              className="p-1.5 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                              title="Remove row"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -581,7 +701,7 @@ export default function IncomeSplitTab() {
                   <CheckCircle2 size={16} className="text-emerald-700" />
                 )}
                 <span>
-                  Base: {formatINR(baseAmount)} · Allocated: {totalPercentage.toFixed(1)}% ({formatINR(totalAllocatedAmount)})
+                  Base: {formatINR(baseAmount)} · Total Allocated (1st + 2nd): {totalPercentage.toFixed(1)}% ({formatINR(totalAllocatedAmount)})
                 </span>
               </div>
               <div className="font-mono font-bold">
@@ -590,6 +710,120 @@ export default function IncomeSplitTab() {
                   : `Unallocated: ${remainingPercentage.toFixed(1)}% (${formatINR(remainingAmount)})`}
               </div>
             </div>
+          </div>
+
+          {/* BOX 2: 2ND CATEGORY SPLIT BOX (Displayed below Trinayaa Income when 2nd Category items exist) */}
+          <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-2xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] pb-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Layers size={17} className="text-[#AE6A2B]" />
+                  <h3 className="font-serif font-bold text-base text-[#123D28]">
+                    2nd Category Splits (Raw Products, Franchise &amp; Custom)
+                  </h3>
+                </div>
+                <p className="text-[#64748B] mt-0.5">
+                  All rows assigned to a 2nd Category appear here with the same calculation base ({formatINR(baseAmount)}).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addSecondCategoryRule}
+                className="px-3 py-1.5 rounded-lg bg-[#FAF8F2] hover:bg-[#F3EDE0] text-[#123D28] border border-[#E2BA89] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Plus size={13} /> Add 2nd Category Row
+              </button>
+            </div>
+
+            {secondCategoryRules.length === 0 ? (
+              <div className="py-6 text-center text-[#64748B]">
+                No 2nd Category items selected yet. Choose a 2nd Category (like <strong>Raw Products</strong> or <strong>Franchise</strong>) above or click <strong>Add 2nd Category Row</strong>.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#E2E8F0] text-[11px] uppercase text-[#64748B]">
+                      <th className="py-2 pr-2">Split Name</th>
+                      <th className="py-2 px-2 whitespace-nowrap">1st Category</th>
+                      <th className="py-2 px-2">2nd Category</th>
+                      <th className="py-2 px-2 w-28">Split %</th>
+                      <th className="py-2 px-2 text-right">Calculated Share (₹)</th>
+                      <th className="py-2 px-2">Notes</th>
+                      <th className="py-2 pl-2 text-right">Remove</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F5F9]">
+                    {secondCategoryRules.map((rule) => {
+                      const shareAmount = (baseAmount * (Number(rule.percentage) || 0)) / 100;
+                      return (
+                        <tr key={rule.id} className="hover:bg-[#F8FAFC]">
+                          <td className="py-2 pr-2">
+                            <input
+                              type="text"
+                              value={rule.name}
+                              onChange={(e) => updateRule(rule.id, { name: e.target.value })}
+                              placeholder="e.g. Raw Product & Sourcing"
+                              className="w-full p-1.5 border border-[#CBD5E1] rounded bg-white font-semibold text-[#0F172A]"
+                            />
+                          </td>
+                          <td className="py-2 px-2 whitespace-nowrap">
+                            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#F8FAFC] border border-[#CBD5E1] font-semibold text-[#475569] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={rule.isTrinayaa}
+                                onChange={(e) => updateRule(rule.id, { isTrinayaa: e.target.checked })}
+                                className="w-3.5 h-3.5 accent-[#123D28] cursor-pointer"
+                              />
+                              <span>Trinayaa</span>
+                            </label>
+                          </td>
+                          <td className="py-2 px-2 min-w-[165px]">
+                            {renderSecondCategorySelect(rule)}
+                          </td>
+                          <td className="py-2 px-2">
+                            <div className="relative">
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                step="0.5"
+                                value={rule.percentage}
+                                onChange={(e) => updateRule(rule.id, { percentage: Number(e.target.value) || 0 })}
+                                className="w-full p-1.5 pr-6 border border-[#CBD5E1] rounded bg-white font-mono font-bold text-[#0F172A]"
+                              />
+                              <span className="absolute right-2 top-1.5 text-[#64748B] font-bold">%</span>
+                            </div>
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono font-bold text-[#123D28] text-sm">
+                            {formatINR(shareAmount)}
+                          </td>
+                          <td className="py-2 px-2">
+                            <input
+                              type="text"
+                              value={rule.notes}
+                              onChange={(e) => updateRule(rule.id, { notes: e.target.value })}
+                              placeholder="Optional note..."
+                              className="w-full p-1.5 border border-[#E2E8F0] rounded bg-[#F8FAFC] text-[#475569]"
+                            />
+                          </td>
+                          <td className="py-2 pl-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => removeRule(rule.id)}
+                              className="p-1.5 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                              title="Remove row"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </>
       )}

@@ -27,6 +27,15 @@ const requireUser = t.middleware(async opts => {
 
 export const protectedProcedure = t.procedure.use(requireUser);
 
+const MEMBER_ALLOWED_ADMIN_MUTATIONS = new Set([
+  "admin.orders.updateStatus",
+  "admin.orders.getShippingSlip",
+  "admin.orders.getInvoice",
+  "admin.orders.getDeliveryChallan",
+  "admin.orders.getPackingSticker",
+  "admin.orders.getAllDocuments",
+]);
+
 export const adminProcedure = t.procedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
@@ -34,6 +43,13 @@ export const adminProcedure = t.procedure.use(
     const role = (ctx.user?.role || "").toLowerCase();
     if (!ctx.user || (role !== 'admin' && role !== 'super_admin')) {
       throw new TRPCError({ code: "FORBIDDEN", message: NOT_ADMIN_ERR_MSG });
+    }
+
+    if (role === 'admin' && opts.type === 'mutation' && !MEMBER_ALLOWED_ADMIN_MUTATIONS.has(opts.path)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Read-only Member/Manager access. Only Super Admin can modify this section (write access is limited to Billing & Tracking).",
+      });
     }
 
     return next({

@@ -494,10 +494,10 @@ export default function AdminUsersTab() {
                     }`}
                   >
                     <div className="flex items-center gap-1.5 font-bold text-[#123D28]">
-                      <Building size={14} className="text-[#AE6A2B]" /> Store Admin
+                      <Building size={14} className="text-[#AE6A2B]" /> Member / Manager
                     </div>
                     <p className="text-[10px] text-[#6C7167] mt-1">
-                      Orders, inventory, catalog, customer care, and dispatches.
+                      Read-only across Admin dashboards; write access only for Billing &amp; Tracking.
                     </p>
                   </div>
 
@@ -510,10 +510,10 @@ export default function AdminUsersTab() {
                     }`}
                   >
                     <div className="flex items-center gap-1.5 font-bold text-emerald-900">
-                      <Crown size={14} className="text-emerald-700" /> Super Admin
+                      <Crown size={14} className="text-emerald-700" /> Super Admin (Full Write)
                     </div>
                     <p className="text-[10px] text-[#6C7167] mt-1">
-                      Full executive privileges: Staff management, policies, settings, and finances.
+                      Full write access to all store, customer, content, settings, revenue, and staff operations.
                     </p>
                   </div>
 
