@@ -2311,12 +2311,15 @@ addresses: router({
           const defaultConfig = {
             baseMode: "NET_COLLECTED" as const,
             customBaseAmount: 0,
-            customSecondCategories: [] as string[],
+            templates: [
+              { id: "tpl_secondary", key: "Secondary", name: "Secondary" },
+              { id: "tpl_tertiary", key: "Tertiary", name: "Tertiary" },
+            ],
             rules: [
-              { id: "owner_1", name: "Owner 1 Share", category: "Owner Split", isTrinayaa: true, secondCategory: "", percentage: 25, notes: "Partner A profit share" },
-              { id: "owner_2", name: "Owner 2 Share", category: "Owner Split", isTrinayaa: true, secondCategory: "", percentage: 25, notes: "Partner B profit share" },
-              { id: "raw_product", name: "Raw Product & Sourcing", category: "Raw Product", isTrinayaa: false, secondCategory: "Raw Products", percentage: 30, notes: "Seeds, herbs, powders & milling" },
-              { id: "franchise", name: "Franchise / Branch Split", category: "Franchise", isTrinayaa: false, secondCategory: "Franchise", percentage: 20, notes: "Retail branch & franchise allocation" },
+              { id: "owner_1", name: "Owner 1 Share", category: "Primary", percentage: 25, notes: "Partner A profit share" },
+              { id: "owner_2", name: "Owner 2 Share", category: "Primary", percentage: 25, notes: "Partner B profit share" },
+              { id: "raw_product", name: "Raw Product & Sourcing", category: "Secondary", percentage: 30, notes: "Seeds, herbs, powders & milling" },
+              { id: "franchise", name: "Franchise / Branch Split", category: "Tertiary", percentage: 20, notes: "Retail branch & franchise allocation" },
             ],
           };
 
@@ -2329,11 +2332,16 @@ addresses: router({
                 config = {
                   baseMode: parsed.baseMode || "NET_COLLECTED",
                   customBaseAmount: Number(parsed.customBaseAmount || 0),
-                  customSecondCategories: Array.isArray(parsed.customSecondCategories) ? parsed.customSecondCategories : [],
+                  templates: Array.isArray(parsed.templates) && parsed.templates.length > 0
+                    ? parsed.templates
+                    : defaultConfig.templates,
                   rules: parsed.rules.map((r: any) => ({
                     ...r,
-                    isTrinayaa: r.isTrinayaa !== undefined ? Boolean(r.isTrinayaa) : !["Raw Product", "Franchise"].includes(r.category),
-                    secondCategory: r.secondCategory !== undefined ? r.secondCategory : (r.category === "Raw Product" ? "Raw Products" : r.category === "Franchise" ? "Franchise" : ""),
+                    category: ["Primary", "Secondary", "Tertiary"].includes(r.category)
+                      ? r.category
+                      : r.isTrinayaa === false || r.secondCategory
+                        ? "Secondary"
+                        : "Primary",
                   })),
                 };
               }
@@ -2382,15 +2390,21 @@ addresses: router({
           z.object({
             baseMode: z.enum(["NET_COLLECTED", "TOTAL_COLLECTED", "TOTAL_GROSS", "CUSTOM"]),
             customBaseAmount: z.number().min(0).default(0),
-            customSecondCategories: z.array(z.string()).optional().default([]),
+            templates: z
+              .array(
+                z.object({
+                  id: z.string().min(1),
+                  key: z.string().min(1),
+                  name: z.string().min(1),
+                })
+              )
+              .optional(),
             rules: z
               .array(
                 z.object({
                   id: z.string().min(1),
                   name: z.string().trim().min(1, "Split name is required"),
-                  category: z.string().trim().optional().default("Custom"),
-                  isTrinayaa: z.boolean().optional().default(true),
-                  secondCategory: z.string().optional().default(""),
+                  category: z.string().trim().optional().default("Primary"),
                   percentage: z.number().min(0).max(100),
                   notes: z.string().optional().default(""),
                 })
@@ -2481,6 +2495,84 @@ addresses: router({
             `Deleted document "${existing.title}"`
           );
           return { deleted: ok };
+        }),
+    }),
+
+    // --- ADMIN HR & PAYROLL (ALL RETAIL BRANCHES) ---
+    hr: router({
+      overview: adminProcedure
+        .input(
+          z
+            .object({
+              monthYear: z.string().optional(),
+              branchId: z.string().optional(),
+            })
+            .optional()
+        )
+        .query(async ({ input }) => {
+          const monthYear = input?.monthYear || new Date().toISOString().slice(0, 7);
+          return db.retailHrRepo.getAdminOverview(monthYear, input?.branchId);
+        }),
+
+      upsertEmployee: adminProcedure
+        .input(
+          z.object({
+            id: z.string().optional(),
+            branchId: z.string().min(1, "Branch is required"),
+            name: z.string().trim().min(2, "Employee name is required"),
+            designation: z.string().trim().min(2, "Designation is required"),
+            phone: z.string().optional().default(""),
+            monthlySalary: z.number().min(0),
+            joinDate: z.string().optional(),
+            status: z.enum(["ACTIVE", "INACTIVE"]).optional().default("ACTIVE"),
+          })
+        )
+        .mutation(async ({ input, ctx }) => {
+          const emp = db.retailHrRepo.upsertEmployee(input);
+          db.auditLogsRepo.log(
+            ctx.user.name || "Admin",
+            "ADMIN_UPSERT_HR_EMPLOYEE",
+            `Saved staff "${input.name}" for branch ${input.branchId}`
+          );
+          return emp;
+        }),
+
+      deleteEmployee: adminProcedure
+        .input(z.object({ id: z.string(), branchId: z.string() }))
+        .mutation(async ({ input, ctx }) => {
+          const ok = db.retailHrRepo.deleteEmployee(input.id, input.branchId);
+          db.auditLogsRepo.log(
+            ctx.user.name || "Admin",
+            "ADMIN_DELETE_HR_EMPLOYEE",
+            `Removed staff ${input.id} from branch ${input.branchId}`
+          );
+          return { deleted: ok };
+        }),
+
+      recordPayroll: adminProcedure
+        .input(
+          z.object({
+            branchId: z.string(),
+            employeeId: z.string(),
+            monthYear: z.string().min(7),
+            bonus: z.number().min(0).optional().default(0),
+            deductions: z.number().min(0).optional().default(0),
+            paidAmount: z.number().min(0),
+            paymentMode: z.enum(["CASH", "UPI", "CARD", "BANK"]).optional().default("CASH"),
+            notes: z.string().optional().default(""),
+          })
+        )
+        .mutation(async ({ input, ctx }) => {
+          const rec = db.retailHrRepo.recordPayroll({
+            ...input,
+            recordedBy: ctx.user.name || "Admin",
+          });
+          db.auditLogsRepo.log(
+            ctx.user.name || "Admin",
+            "ADMIN_RECORD_PAYROLL",
+            `Recorded salary payout for ${input.employeeId} (${input.monthYear})`
+          );
+          return rec;
         }),
     }),
 
@@ -5341,6 +5433,266 @@ addresses: router({
         return db.pinDeliveryRepo.listSlabs();
       }),
     }),
+
+    hr: router({
+      overview: retailProcedure
+        .input(
+          z
+            .object({
+              monthYear: z.string().optional(),
+              branchId: z.string().optional(),
+            })
+            .optional()
+        )
+        .query(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const role = (user?.role || "").toUpperCase();
+          const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input?.branchId : undefined);
+          const monthYear = input?.monthYear || new Date().toISOString().slice(0, 7);
+          return db.retailHrRepo.getOverview(branchId, monthYear);
+        }),
+
+      upsertEmployee: retailProcedure
+        .input(
+          z.object({
+            id: z.string().optional(),
+            branchId: z.string().optional(),
+            name: z.string().trim().min(2, "Employee name is required"),
+            designation: z.string().trim().min(2, "Designation is required"),
+            phone: z.string().optional().default(""),
+            monthlySalary: z.number().min(0),
+            joinDate: z.string().optional(),
+            status: z.enum(["ACTIVE", "INACTIVE"]).optional().default("ACTIVE"),
+          })
+        )
+        .mutation(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const role = (user?.role || "").toUpperCase();
+          const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input.branchId : undefined);
+          return db.retailHrRepo.upsertEmployee({ ...input, branchId });
+        }),
+
+      deleteEmployee: retailProcedure
+        .input(z.object({ id: z.string(), branchId: z.string().optional() }))
+        .mutation(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const role = (user?.role || "").toUpperCase();
+          const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input.branchId : undefined);
+          return { deleted: db.retailHrRepo.deleteEmployee(input.id, branchId) };
+        }),
+
+      recordPayroll: retailProcedure
+        .input(
+          z.object({
+            branchId: z.string().optional(),
+            employeeId: z.string(),
+            monthYear: z.string().min(7),
+            bonus: z.number().min(0).optional().default(0),
+            deductions: z.number().min(0).optional().default(0),
+            paidAmount: z.number().min(0),
+            paymentMode: z.enum(["CASH", "UPI", "CARD", "BANK"]).optional().default("CASH"),
+            notes: z.string().optional().default(""),
+          })
+        )
+        .mutation(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const role = (user?.role || "").toUpperCase();
+          const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input.branchId : undefined);
+          return db.retailHrRepo.recordPayroll({
+            ...input,
+            branchId,
+            recordedBy: ctx.user.name || "Retail Staff",
+          });
+        }),
+    }),
+
+    printables: router({
+      list: retailProcedure
+        .input(z.object({ branchId: z.string().optional() }).optional())
+        .query(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const role = (user?.role || "").toUpperCase();
+          const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input?.branchId : undefined);
+          return db.retailPrintablesRepo.list(branchId);
+        }),
+
+      create: retailProcedure
+        .input(
+          z.object({
+            branchId: z.string().optional(),
+            title: z.string().trim().min(2, "Template name is required"),
+            description: z.string().optional().default(""),
+            layoutSize: z.string().optional().default("A4"),
+            preferredPrinter: z.string().optional().default(""),
+            fileName: z.string().optional().default(""),
+            fileType: z.string().optional().default(""),
+            fileData: z.string().optional().default(""),
+            isLocked: z.boolean().optional().default(false),
+          })
+        )
+        .mutation(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const role = (user?.role || "").toUpperCase();
+          const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input.branchId : undefined);
+          return db.retailPrintablesRepo.create({
+            ...input,
+            branchId,
+            createdBy: ctx.user.name || "Retail Staff",
+          });
+        }),
+
+      toggleLock: retailProcedure
+        .input(z.object({ id: z.string(), branchId: z.string().optional(), isLocked: z.boolean() }))
+        .mutation(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const role = (user?.role || "").toUpperCase();
+          const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input.branchId : undefined);
+          return db.retailPrintablesRepo.toggleLock(input.id, branchId, input.isLocked);
+        }),
+
+      delete: retailProcedure
+        .input(z.object({ id: z.string(), branchId: z.string().optional() }))
+        .mutation(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id));
+          const role = (user?.role || "").toUpperCase();
+          const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input.branchId : undefined);
+          try {
+            return { deleted: db.retailPrintablesRepo.delete(input.id, branchId) };
+          } catch (err: any) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+          }
+        }),
+    }),
+
+    incomeSplit: retailProcedure
+      .input(z.object({ branchId: z.string().optional() }).optional())
+      .query(async ({ input, ctx }) => {
+        const user = db.usersRepo.getById(String(ctx.user.id));
+        const role = (user?.role || "").toUpperCase();
+        const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input?.branchId : undefined);
+        const branch = db.retailBranchesRepo.getById(branchId);
+
+        const rawDb = db.getDatabase();
+        const saleRow = rawDb
+          .prepare(
+            `SELECT
+              COALESCE(SUM(CASE WHEN COALESCE(sale_type, 'ON_STORE') != 'CREDIT' THEN COALESCE(total, 0) ELSE 0 END), 0) AS inStoreTotal,
+              COALESCE(SUM(CASE WHEN sale_type = 'CREDIT' THEN COALESCE(total, 0) ELSE 0 END), 0) AS creditBilled,
+              COALESCE(SUM(CASE WHEN sale_type = 'CREDIT' THEN COALESCE(credit_paid_amount, 0) ELSE 0 END), 0) AS creditCollected
+            FROM retail_sales
+            WHERE branch_id = ? AND LOWER(COALESCE(sale_status, '')) != 'cancelled'`
+          )
+          .get(branchId) as any;
+
+        const expRow = rawDb
+          .prepare(
+            `SELECT COALESCE(SUM(COALESCE(amount, 0)), 0) AS totalExpenses
+             FROM retail_branch_expenses
+             WHERE branch_id = ?`
+          )
+          .get(branchId) as any;
+
+        const inStoreTotal = Number(saleRow?.inStoreTotal || 0);
+        const creditBilled = Number(saleRow?.creditBilled || 0);
+        const creditCollected = Number(saleRow?.creditCollected || 0);
+        const totalExpenses = Number(expRow?.totalExpenses || 0);
+
+        const branchCollected = inStoreTotal + creditCollected;
+        const branchGross = inStoreTotal + creditBilled;
+        const branchNetProfit = Math.max(0, branchCollected - totalExpenses);
+
+        const defaultConfig = {
+          baseMode: "NET_COLLECTED",
+          customBaseAmount: 0,
+          rules: [
+            { id: "owner_1", name: "Owner 1 Share", category: "Primary", percentage: 25, notes: "" },
+            { id: "owner_2", name: "Owner 2 Share", category: "Primary", percentage: 25, notes: "" },
+            { id: "raw_product", name: "Raw Product & Sourcing", category: "Secondary", percentage: 30, notes: "" },
+            { id: "franchise", name: "Franchise / Branch Split", category: "Tertiary", percentage: 20, notes: "" },
+          ],
+        };
+
+        let config = defaultConfig;
+        const rawConfig = db.siteContentRepo.get("admin_income_split_config");
+        if (rawConfig) {
+          try {
+            const parsed = JSON.parse(rawConfig);
+            if (parsed && Array.isArray(parsed.rules)) {
+              config = {
+                baseMode: parsed.baseMode || "NET_COLLECTED",
+                customBaseAmount: Number(parsed.customBaseAmount || 0),
+                rules: parsed.rules.map((r: any) => ({
+                  ...r,
+                  category: ["Primary", "Secondary", "Tertiary"].includes(r.category)
+                    ? r.category
+                    : r.isTrinayaa === false || r.secondCategory
+                      ? "Secondary"
+                      : "Primary",
+                })),
+              };
+            }
+          } catch {
+            // fallback
+          }
+        }
+
+        const baseAmount =
+          config.baseMode === "TOTAL_COLLECTED"
+            ? branchCollected
+            : config.baseMode === "TOTAL_GROSS"
+              ? branchGross
+              : config.baseMode === "CUSTOM"
+                ? Number(config.customBaseAmount || 0)
+                : branchNetProfit;
+
+        const primaryRules = config.rules.filter((r: any) => (r.category || "Primary") === "Primary");
+        const primaryPct = primaryRules.reduce((sum: number, r: any) => sum + (Number(r.percentage) || 0), 0);
+        const otherRules = config.rules.filter((r: any) => (r.category || "Primary") !== "Primary");
+
+        const slices: Array<{ id: string; name: string; topic: string; percentage: number; amount: number }> = [];
+        if (primaryPct > 0) {
+          slices.push({
+            id: "trinayaa_single",
+            name: "Trinayaa",
+            topic: "Primary",
+            percentage: primaryPct,
+            amount: (baseAmount * primaryPct) / 100,
+          });
+        }
+        otherRules.forEach((r: any) => {
+          const pct = Number(r.percentage || 0);
+          slices.push({
+            id: r.id,
+            name: r.name,
+            topic: r.category,
+            percentage: pct,
+            amount: (baseAmount * pct) / 100,
+          });
+        });
+
+        const totalPct = slices.reduce((sum, s) => sum + s.percentage, 0);
+        if (totalPct < 100) {
+          const remPct = Number((100 - totalPct).toFixed(2));
+          slices.push({
+            id: "unallocated",
+            name: "Unallocated",
+            topic: "Remaining",
+            percentage: remPct,
+            amount: (baseAmount * remPct) / 100,
+          });
+        }
+
+        return {
+          branch,
+          baseMode: config.baseMode,
+          baseAmount,
+          branchCollected,
+          branchGross,
+          totalExpenses,
+          branchNetProfit,
+          slices,
+        };
+      }),
   }),
 
   // ==========================================

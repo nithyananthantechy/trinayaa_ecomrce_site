@@ -56,12 +56,8 @@ export default function BrandMark({ inverse = false, compact = false, dark = fal
       <div className="flex flex-col items-start justify-center text-left leading-none">
         {/* Left-aligned TRINAYAA wordmark beside the emblem */}
         <div
-          className={`font-serif text-[19px] sm:text-[21px] md:text-[23px] tracking-[0.1em] leading-tight select-none text-left ${
-            inverse
-              ? "font-bold text-white"
-              : dark
-                ? "font-extrabold text-[#04140C]"
-                : "font-bold text-[#7A1B28]"
+          className={`font-serif text-[19px] sm:text-[21px] md:text-[23px] tracking-[0.1em] leading-tight select-none text-left font-bold ${
+            inverse ? "text-white" : "text-[#7A1B28]"
           }`}
           style={{ fontFamily: "'Cinzel', Georgia, serif" }}
         >

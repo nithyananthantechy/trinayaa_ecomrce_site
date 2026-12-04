@@ -829,6 +829,62 @@ function initTables(db: any) {
     );
     CREATE INDEX IF NOT EXISTS idx_admin_files_billings_fy_month ON admin_files_billings(financial_year, month, filing_status);
 
+    CREATE TABLE IF NOT EXISTS retail_hr_employees (
+      id TEXT PRIMARY KEY,
+      branch_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      designation TEXT NOT NULL,
+      phone TEXT,
+      monthly_salary REAL NOT NULL DEFAULT 0,
+      join_date TEXT,
+      status TEXT NOT NULL DEFAULT 'ACTIVE',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (branch_id) REFERENCES retail_branches(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_retail_hr_emp_branch ON retail_hr_employees(branch_id, status);
+
+    CREATE TABLE IF NOT EXISTS retail_hr_payroll (
+      id TEXT PRIMARY KEY,
+      branch_id TEXT NOT NULL,
+      employee_id TEXT NOT NULL,
+      month_year TEXT NOT NULL,
+      base_salary REAL NOT NULL DEFAULT 0,
+      bonus REAL NOT NULL DEFAULT 0,
+      deductions REAL NOT NULL DEFAULT 0,
+      net_payable REAL NOT NULL DEFAULT 0,
+      paid_amount REAL NOT NULL DEFAULT 0,
+      payment_mode TEXT DEFAULT 'CASH',
+      payment_status TEXT NOT NULL DEFAULT 'PENDING',
+      paid_at TEXT,
+      notes TEXT,
+      recorded_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(employee_id, month_year),
+      FOREIGN KEY (branch_id) REFERENCES retail_branches(id) ON DELETE CASCADE,
+      FOREIGN KEY (employee_id) REFERENCES retail_hr_employees(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_retail_hr_payroll_branch_month ON retail_hr_payroll(branch_id, month_year);
+
+    CREATE TABLE IF NOT EXISTS retail_printables (
+      id TEXT PRIMARY KEY,
+      branch_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT,
+      layout_size TEXT NOT NULL DEFAULT 'A4',
+      preferred_printer TEXT,
+      file_name TEXT,
+      file_type TEXT,
+      file_data TEXT,
+      is_locked INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (branch_id) REFERENCES retail_branches(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_retail_printables_branch ON retail_printables(branch_id, created_at);
+
     -- Store Quality & Compliance Certificates
     CREATE TABLE IF NOT EXISTS certificates (
       id TEXT PRIMARY KEY,
@@ -10646,6 +10702,362 @@ export const adminFilesBillingsRepo = {
   delete(id: string) {
     const db = getDatabase();
     const res = db.prepare("DELETE FROM admin_files_billings WHERE id = ?").run(id);
+    return res.changes > 0;
+  },
+};
+
+export const retailHrRepo = {
+  getOverview(branchId: string, monthYear: string) {
+    const db = getDatabase();
+    const employees = db
+      .prepare("SELECT * FROM retail_hr_employees WHERE branch_id = ? ORDER BY status ASC, name ASC")
+      .all(branchId) as any[];
+    const payrollRows = db
+      .prepare("SELECT * FROM retail_hr_payroll WHERE branch_id = ? AND month_year = ?")
+      .all(branchId, monthYear) as any[];
+
+    const payrollByEmp = new Map<string, any>();
+    payrollRows.forEach((p) => payrollByEmp.set(p.employee_id, p));
+
+    const staff = employees.map((e) => {
+      const p = payrollByEmp.get(e.id);
+      const baseSalary = Number(p ? p.base_salary : e.monthly_salary || 0);
+      const bonus = Number(p?.bonus || 0);
+      const deductions = Number(p?.deductions || 0);
+      const netPayable = Math.max(0, baseSalary + bonus - deductions);
+      const paidAmount = Number(p?.paid_amount || 0);
+      return {
+        id: e.id,
+        branchId: e.branch_id,
+        name: e.name,
+        designation: e.designation,
+        phone: e.phone || "",
+        monthlySalary: Number(e.monthly_salary || 0),
+        joinDate: e.join_date || "",
+        status: e.status === "INACTIVE" ? "INACTIVE" : "ACTIVE",
+        payroll: {
+          id: p?.id || null,
+          monthYear,
+          baseSalary,
+          bonus,
+          deductions,
+          netPayable,
+          paidAmount,
+          pendingAmount: Math.max(0, netPayable - paidAmount),
+          paymentMode: p?.payment_mode || "CASH",
+          paymentStatus: paidAmount >= netPayable && netPayable > 0 ? "PAID" : paidAmount > 0 ? "PARTIAL" : "PENDING",
+          paidAt: p?.paid_at || null,
+          notes: p?.notes || "",
+        },
+      };
+    });
+
+    const activeStaff = staff.filter((s) => s.status === "ACTIVE");
+    const totalMonthlyPayroll = activeStaff.reduce((sum, s) => sum + s.payroll.netPayable, 0);
+    const totalPaid = activeStaff.reduce((sum, s) => sum + s.payroll.paidAmount, 0);
+    const totalPending = activeStaff.reduce((sum, s) => sum + s.payroll.pendingAmount, 0);
+
+    return {
+      monthYear,
+      staff,
+      summary: {
+        activeCount: activeStaff.length,
+        totalCount: staff.length,
+        totalMonthlyPayroll,
+        totalPaid,
+        totalPending,
+      },
+    };
+  },
+
+  upsertEmployee(data: {
+    id?: string;
+    branchId: string;
+    name: string;
+    designation: string;
+    phone?: string;
+    monthlySalary: number;
+    joinDate?: string;
+    status?: "ACTIVE" | "INACTIVE";
+  }) {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const status = data.status === "INACTIVE" ? "INACTIVE" : "ACTIVE";
+    if (data.id) {
+      db.prepare(`
+        UPDATE retail_hr_employees
+        SET name = ?, designation = ?, phone = ?, monthly_salary = ?, join_date = ?, status = ?, updated_at = ?
+        WHERE id = ? AND branch_id = ?
+      `).run(
+        data.name.trim(),
+        data.designation.trim(),
+        (data.phone || "").trim(),
+        Number(data.monthlySalary || 0),
+        data.joinDate || "",
+        status,
+        now,
+        data.id,
+        data.branchId
+      );
+      return db.prepare("SELECT * FROM retail_hr_employees WHERE id = ?").get(data.id);
+    }
+    const id = "emp_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+    db.prepare(`
+      INSERT INTO retail_hr_employees (
+        id, branch_id, name, designation, phone, monthly_salary, join_date, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.branchId,
+      data.name.trim(),
+      data.designation.trim(),
+      (data.phone || "").trim(),
+      Number(data.monthlySalary || 0),
+      data.joinDate || new Date().toISOString().slice(0, 10),
+      status,
+      now,
+      now
+    );
+    return db.prepare("SELECT * FROM retail_hr_employees WHERE id = ?").get(id);
+  },
+
+  deleteEmployee(id: string, branchId: string) {
+    const db = getDatabase();
+    const res = db.prepare("DELETE FROM retail_hr_employees WHERE id = ? AND branch_id = ?").run(id, branchId);
+    return res.changes > 0;
+  },
+
+  recordPayroll(data: {
+    branchId: string;
+    employeeId: string;
+    monthYear: string;
+    bonus?: number;
+    deductions?: number;
+    paidAmount: number;
+    paymentMode?: string;
+    notes?: string;
+    recordedBy?: string;
+  }) {
+    const db = getDatabase();
+    const emp = db
+      .prepare("SELECT * FROM retail_hr_employees WHERE id = ? AND branch_id = ?")
+      .get(data.employeeId, data.branchId) as any;
+    if (!emp) throw new Error("Employee not found for this branch");
+
+    const baseSalary = Number(emp.monthly_salary || 0);
+    const bonus = Number(data.bonus || 0);
+    const deductions = Number(data.deductions || 0);
+    const netPayable = Math.max(0, baseSalary + bonus - deductions);
+    const paidAmount = Math.max(0, Number(data.paidAmount || 0));
+    const paymentStatus = paidAmount >= netPayable && netPayable > 0 ? "PAID" : paidAmount > 0 ? "PARTIAL" : "PENDING";
+    const now = new Date().toISOString();
+
+    const existing = db
+      .prepare("SELECT * FROM retail_hr_payroll WHERE employee_id = ? AND month_year = ?")
+      .get(data.employeeId, data.monthYear) as any;
+
+    if (existing) {
+      db.prepare(`
+        UPDATE retail_hr_payroll
+        SET base_salary = ?, bonus = ?, deductions = ?, net_payable = ?, paid_amount = ?,
+            payment_mode = ?, payment_status = ?, paid_at = ?, notes = ?, recorded_by = ?, updated_at = ?
+        WHERE id = ?
+      `).run(
+        baseSalary,
+        bonus,
+        deductions,
+        netPayable,
+        paidAmount,
+        data.paymentMode || "CASH",
+        paymentStatus,
+        paidAmount > 0 ? now : null,
+        (data.notes || "").trim(),
+        data.recordedBy || "Retail Staff",
+        now,
+        existing.id
+      );
+      return db.prepare("SELECT * FROM retail_hr_payroll WHERE id = ?").get(existing.id);
+    }
+
+    const id = "pay_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+    db.prepare(`
+      INSERT INTO retail_hr_payroll (
+        id, branch_id, employee_id, month_year, base_salary, bonus, deductions,
+        net_payable, paid_amount, payment_mode, payment_status, paid_at, notes, recorded_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.branchId,
+      data.employeeId,
+      data.monthYear,
+      baseSalary,
+      bonus,
+      deductions,
+      netPayable,
+      paidAmount,
+      data.paymentMode || "CASH",
+      paymentStatus,
+      paidAmount > 0 ? now : null,
+      (data.notes || "").trim(),
+      data.recordedBy || "Retail Staff",
+      now,
+      now
+    );
+    return db.prepare("SELECT * FROM retail_hr_payroll WHERE id = ?").get(id);
+  },
+
+  getAdminOverview(monthYear: string, branchIdFilter?: string) {
+    const db = getDatabase();
+    const branches = retailBranchesRepo.getAll(true);
+    const targetBranches =
+      branchIdFilter && branchIdFilter !== "ALL"
+        ? branches.filter((b: any) => b.id === branchIdFilter)
+        : branches;
+
+    const branchSummaries: any[] = [];
+    const allStaff: any[] = [];
+
+    for (const b of targetBranches) {
+      if (!b) continue;
+      const ov = this.getOverview(b.id, monthYear);
+      branchSummaries.push({
+        branchId: b.id,
+        branchCode: b.code,
+        branchName: b.name,
+        city: b.city,
+        isActive: b.isActive,
+        activeCount: ov.summary.activeCount,
+        totalCount: ov.summary.totalCount,
+        totalMonthlyPayroll: ov.summary.totalMonthlyPayroll,
+        totalPaid: ov.summary.totalPaid,
+        totalPending: ov.summary.totalPending,
+      });
+      ov.staff.forEach((s: any) => {
+        allStaff.push({
+          ...s,
+          branchCode: b.code,
+          branchName: b.name,
+        });
+      });
+    }
+
+    const totalActiveStaff = branchSummaries.reduce((sum, b) => sum + b.activeCount, 0);
+    const totalStaff = branchSummaries.reduce((sum, b) => sum + b.totalCount, 0);
+    const totalMonthlyPayroll = branchSummaries.reduce((sum, b) => sum + b.totalMonthlyPayroll, 0);
+    const totalPaid = branchSummaries.reduce((sum, b) => sum + b.totalPaid, 0);
+    const totalPending = branchSummaries.reduce((sum, b) => sum + b.totalPending, 0);
+
+    return {
+      monthYear,
+      branches,
+      branchSummaries,
+      staff: allStaff,
+      summary: {
+        totalBranches: targetBranches.length,
+        totalActiveStaff,
+        totalStaff,
+        totalMonthlyPayroll,
+        totalPaid,
+        totalPending,
+      },
+    };
+  },
+};
+
+export const retailPrintablesRepo = {
+  ensureColumns() {
+    const db = getDatabase();
+    const cols = db.prepare("PRAGMA table_info(retail_printables)").all() as any[];
+    if (!cols.some((c) => c.name === "is_locked")) {
+      db.exec("ALTER TABLE retail_printables ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0");
+    }
+  },
+
+  list(branchId: string) {
+    this.ensureColumns();
+    const db = getDatabase();
+    const rows = db
+      .prepare("SELECT * FROM retail_printables WHERE branch_id = ? ORDER BY is_locked DESC, created_at DESC")
+      .all(branchId) as any[];
+    return rows.map((r) => ({
+      id: r.id,
+      branchId: r.branch_id,
+      title: r.title,
+      description: r.description || "",
+      layoutSize: r.layout_size || "A4",
+      preferredPrinter: r.preferred_printer || "",
+      fileName: r.file_name || "",
+      fileType: r.file_type || "",
+      fileData: r.file_data || "",
+      isLocked: Boolean(r.is_locked),
+      createdBy: r.created_by || "",
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  },
+
+  create(data: {
+    branchId: string;
+    title: string;
+    description?: string;
+    layoutSize?: string;
+    preferredPrinter?: string;
+    fileName?: string;
+    fileType?: string;
+    fileData?: string;
+    isLocked?: boolean;
+    createdBy?: string;
+  }) {
+    this.ensureColumns();
+    const db = getDatabase();
+    const id = "prn_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO retail_printables (
+        id, branch_id, title, description, layout_size, preferred_printer,
+        file_name, file_type, file_data, is_locked, created_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.branchId,
+      data.title.trim(),
+      (data.description || "").trim(),
+      (data.layoutSize || "A4").trim(),
+      (data.preferredPrinter || "").trim(),
+      data.fileName || "",
+      data.fileType || "",
+      data.fileData || "",
+      data.isLocked ? 1 : 0,
+      data.createdBy || "Retail Staff",
+      now,
+      now
+    );
+    return this.list(data.branchId).find((p) => p.id === id) || null;
+  },
+
+  toggleLock(id: string, branchId: string, isLocked: boolean) {
+    this.ensureColumns();
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    db.prepare("UPDATE retail_printables SET is_locked = ?, updated_at = ? WHERE id = ? AND branch_id = ?").run(
+      isLocked ? 1 : 0,
+      now,
+      id,
+      branchId
+    );
+    return this.list(branchId).find((p) => p.id === id) || null;
+  },
+
+  delete(id: string, branchId: string) {
+    this.ensureColumns();
+    const db = getDatabase();
+    const existing = db.prepare("SELECT is_locked FROM retail_printables WHERE id = ? AND branch_id = ?").get(id, branchId) as any;
+    if (existing?.is_locked) {
+      throw new Error("This template is locked as a Fixed Template. Unlock it first before deleting.");
+    }
+    const res = db
+      .prepare("DELETE FROM retail_printables WHERE id = ? AND branch_id = ?")
+      .run(id, branchId);
     return res.changes > 0;
   },
 };

@@ -67,6 +67,7 @@ import PayablesAdminTab from "./PayablesAdminTab";
 import DeliveryRatesAdminTab from "./DeliveryRatesAdminTab";
 import IncomeSplitTab from "./IncomeSplitTab";
 import FilesBillingsTab from "./FilesBillingsTab";
+import AdminHrPayrollTab from "./AdminHrPayrollTab";
 import { Award, Repeat, Receipt, Truck, PieChart, FolderOpen } from "lucide-react";
 
 type AdminTab =
@@ -81,6 +82,7 @@ type AdminTab =
   | "feedback"
   | "customers"
   | "files_billings"
+  | "hr_payroll"
   | "offers"
   | "import"
   | "rewards"
@@ -314,6 +316,7 @@ export default function AdminDashboard() {
     if (location.startsWith("/admin/rewards")) return "rewards";
     if (location.startsWith("/admin/customers")) return "customers";
     if (location.startsWith("/admin/files-billings") || location.startsWith("/admin/files_billings")) return "files_billings";
+    if (location.startsWith("/admin/hr-payroll") || location.startsWith("/admin/hr_payroll")) return "hr_payroll";
     if (location.startsWith("/admin/offers")) return "offers";
     if (location.startsWith("/admin/import")) return "import";
     if (location.startsWith("/admin/content")) return "content";
@@ -345,6 +348,8 @@ export default function AdminDashboard() {
       setLocation("/admin/income-split");
     } else if (tab === "files_billings") {
       setLocation("/admin/files-billings");
+    } else if (tab === "hr_payroll") {
+      setLocation("/admin/hr-payroll");
     } else {
       setLocation(`/admin/${tab}`);
     }
@@ -934,6 +939,13 @@ export default function AdminDashboard() {
       ],
     },
     {
+      dashboard: "store_customer" as AdminDashboardMode,
+      groupTitle: "Workforce & People",
+      items: [
+        { id: "hr_payroll" as AdminTab, label: "HR & Payroll", icon: Users },
+      ],
+    },
+    {
       dashboard: "ops_revenue_content" as AdminDashboardMode,
       groupTitle: "Revenue & Splits",
       items: [
@@ -1017,6 +1029,8 @@ export default function AdminDashboard() {
         return { group: "Customer Management", title: "Customer 360 Profiles" };
       case "files_billings":
         return { group: "Files & Billings", title: "Files & Billings Vault" };
+      case "hr_payroll":
+        return { group: "Workforce & People", title: "Retail HR & Payroll (All Branches)" };
       case "enquiries":
         return { group: "Customer Management", title: "B2B Wholesale Enquiries" };
       case "helpdesk":
@@ -3508,6 +3522,7 @@ export default function AdminDashboard() {
           {activeTab === "admins" && <AdminUsersTab />}
           {activeTab === "income_split" && <IncomeSplitTab />}
           {activeTab === "files_billings" && <FilesBillingsTab />}
+          {activeTab === "hr_payroll" && <AdminHrPayrollTab />}
           {activeTab === "retail_ops" && <RetailOpsTab />}
           {activeTab === "retail_finance" && <RetailFinanceTab />}
           {activeTab === "payables" && <PayablesAdminTab />}

@@ -41,6 +41,8 @@ import {
   Home,
   BookOpen,
   ArrowLeft,
+  Users,
+  PieChart,
 } from "lucide-react";
 import { COOKIE_NAME } from "@shared/const";
 import { getRetailTheme } from "@shared/retailThemes";
@@ -48,8 +50,11 @@ import RetailLogin from "./RetailLogin";
 import RetailDirectoryModule from "./RetailDirectoryModule";
 import RetailPayablesModule from "./RetailPayablesModule";
 import RetailPinDeliveryModule from "./RetailPinDeliveryModule";
+import RetailHrPayrollModule from "./RetailHrPayrollModule";
+import RetailPrintablesModule from "./RetailPrintablesModule";
+import RetailIncomeSplitModule from "./RetailIncomeSplitModule";
 
-type RetailNavTab = "home" | "billing" | "pin_billing" | "stock" | "history" | "dashboard" | "finance" | "shipments" | "directory" | "payables" | "account";
+type RetailNavTab = "home" | "billing" | "pin_billing" | "stock" | "history" | "dashboard" | "finance" | "shipments" | "directory" | "payables" | "hr_payroll" | "printables" | "income_split" | "account";
 
 export default function RetailPortal() {
   const [, setLocation] = useLocation();
@@ -752,6 +757,33 @@ export default function RetailPortal() {
                     action: () => setActiveTab("payables"),
                   },
                   {
+                    id: "hr_payroll" as RetailNavTab,
+                    title: "HR & Payroll",
+                    subtitle: "Staff & Monthly Salaries",
+                    description: "Manage branch staff members, monthly base salaries, bonuses, deductions, and salary payouts.",
+                    icon: Users,
+                    badge: "Payroll",
+                    action: () => setActiveTab("hr_payroll"),
+                  },
+                  {
+                    id: "printables" as RetailNavTab,
+                    title: "Printables",
+                    subtitle: "Templates, Labels & PDFs",
+                    description: "Upload printable images or PDFs with layout size, preview them, and choose your printer when printing.",
+                    icon: Printer,
+                    badge: "Print",
+                    action: () => setActiveTab("printables"),
+                  },
+                  {
+                    id: "income_split" as RetailNavTab,
+                    title: "Income Split",
+                    subtitle: "Pie Chart & Profit Share",
+                    description: "View branch income split as a pie chart with Trinayaa combined as one slice and each other split separately.",
+                    icon: PieChart,
+                    badge: "Pie Chart",
+                    action: () => setActiveTab("income_split"),
+                  },
+                  {
                     id: "account" as RetailNavTab,
                     title: "My Account",
                     subtitle: "Profile & Security",
@@ -813,6 +845,27 @@ export default function RetailPortal() {
         )}
 
         {activeTab === "payables" && <RetailPayablesModule />}
+
+        {activeTab === "hr_payroll" && (
+          <RetailHrPayrollModule
+            branchId={requestedBranchId || myBranch?.id}
+            branchName={myBranch?.name}
+          />
+        )}
+
+        {activeTab === "printables" && (
+          <RetailPrintablesModule
+            branchId={requestedBranchId || myBranch?.id}
+            branchName={myBranch?.name}
+          />
+        )}
+
+        {activeTab === "income_split" && (
+          <RetailIncomeSplitModule
+            branchId={requestedBranchId || myBranch?.id}
+            branchName={myBranch?.name}
+          />
+        )}
 
         {activeTab === "pin_billing" && (
           <RetailPinDeliveryModule
