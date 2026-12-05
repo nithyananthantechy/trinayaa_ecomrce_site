@@ -29,14 +29,12 @@ export default function BrandMark({ inverse = false, compact = false, dark = fal
             TRINAYAA
           </div>
           <div
-            className={`flex items-center justify-start gap-0.5 text-[5.5px] sm:text-[6px] font-semibold tracking-[0.04em] uppercase mt-0.5 leading-none text-left ${
+            className={`flex items-center justify-start text-[6px] sm:text-[6.5px] font-semibold tracking-[0.03em] uppercase mt-0.5 leading-none text-left ${
               inverse ? "text-[#E5DECF]" : "text-[#123D28]"
             }`}
             style={{ fontFamily: "'Montserrat', system-ui, sans-serif" }}
           >
-            <span className={`text-[5px] font-bold ${inverse ? "text-[#E5DECF]/70" : "text-[#123D28]/80"}`}>«</span>
-            <span className="whitespace-nowrap px-0.5">PURE SEEDS · RAW POWDERS · TRUE HERBS</span>
-            <span className={`text-[5px] font-bold ${inverse ? "text-[#E5DECF]/70" : "text-[#123D28]/80"}`}>»</span>
+            <span className="whitespace-nowrap">PURE SEEDS . RAW POWDERS . TRUE HERBS</span>
           </div>
         </div>
       </div>
@@ -64,14 +62,12 @@ export default function BrandMark({ inverse = false, compact = false, dark = fal
           TRINAYAA
         </div>
         <div
-          className={`flex items-center justify-start gap-1.5 text-[6.5px] sm:text-[7.5px] md:text-[8px] font-bold tracking-[0.1em] uppercase mt-0.5 leading-none text-left ${
+          className={`flex items-center justify-start text-[7.5px] sm:text-[8.5px] md:text-[9px] font-bold tracking-[0.05em] uppercase mt-0.5 leading-none text-left ${
             inverse ? "text-[#E5DECF]" : "text-[#123D28]"
           }`}
           style={{ fontFamily: "'Montserrat', system-ui, sans-serif" }}
         >
-          <span className={`text-[7px] font-bold ${inverse ? "text-[#E5DECF]/70" : "text-[#123D28]/80"}`}>«</span>
-          <span className="whitespace-nowrap">PURE SEEDS · RAW POWDERS · TRUE HERBS</span>
-          <span className={`text-[7px] font-bold ${inverse ? "text-[#E5DECF]/70" : "text-[#123D28]/80"}`}>»</span>
+          <span className="whitespace-nowrap">PURE SEEDS . RAW POWDERS . TRUE HERBS</span>
         </div>
       </div>
     </div>
