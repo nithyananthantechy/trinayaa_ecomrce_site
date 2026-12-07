@@ -61,13 +61,11 @@ describe("TRINAYAA Client Feedback Phase 1 — Brand Typography & Footer Readabi
       expect(content).toContain("TRINAYAA");
     });
 
-    it("1.3: BrandMark component renders tagline with « and » guillemets matching client-approved template", () => {
+    it("1.3: BrandMark component renders brand tagline matching client-approved template", () => {
       const brandMarkPath = path.resolve(process.cwd(), "client/src/components/BrandMark.tsx");
       const content = fs.readFileSync(brandMarkPath, "utf-8");
 
-      expect(content).toContain("«");
-      expect(content).toContain("»");
-      expect(content).toContain("PURE SEEDS · RAW POWDERS · TRUE HERBS");
+      expect(content).toContain("PURE SEEDS . RAW POWDERS . TRUE HERBS");
       expect(content).toContain("Montserrat");
     });
 

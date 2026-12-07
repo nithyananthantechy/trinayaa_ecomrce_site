@@ -55,19 +55,35 @@ export function hashOtp(otp: string): string {
   return crypto.createHash("sha256").update(otp.trim()).digest("hex");
 }
 
+function isConfiguredSecret(val?: string): boolean {
+  if (!val) return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  return !trimmed.toLowerCase().includes("placeholder");
+}
+
 /**
  * Dispatches OTP via configured SMS gateway or safe local development simulator
  */
-export async function sendOtpSms(phone: string, otp: string, purpose = "LOGIN"): Promise<SmsSendResult> {
+export async function sendOtpSms(phone: string, otp: string, _purpose = "LOGIN"): Promise<SmsSendResult> {
   const normalized = normalizeIndianPhone(phone);
   if (!isValidIndianPhone(normalized)) {
     throw new Error("Invalid Indian mobile number. Must be 10 digits starting with 6-9.");
   }
 
-  const msg91Key = process.env.MSG91_AUTH_KEY;
-  const msg91TemplateId = process.env.MSG91_TEMPLATE_ID;
-  const fast2SmsKey = process.env.FAST2SMS_API_KEY;
-  const twoFactorKey = process.env.TWOFACTOR_API_KEY;
+  const isProduction = process.env.NODE_ENV === "production";
+  const msg91Key = isConfiguredSecret(process.env.MSG91_AUTH_KEY) ? process.env.MSG91_AUTH_KEY!.trim() : "";
+  const msg91TemplateId = isConfiguredSecret(process.env.MSG91_TEMPLATE_ID) ? process.env.MSG91_TEMPLATE_ID!.trim() : "";
+  const fast2SmsKey = isConfiguredSecret(process.env.FAST2SMS_API_KEY) ? process.env.FAST2SMS_API_KEY!.trim() : "";
+  const twoFactorKey = isConfiguredSecret(process.env.TWOFACTOR_API_KEY) ? process.env.TWOFACTOR_API_KEY!.trim() : "";
+
+  const hasExternalCredentials = Boolean(fast2SmsKey || (msg91Key && msg91TemplateId) || twoFactorKey);
+
+  // In production, fail closed immediately if no SMS provider is configured
+  if (isProduction && !hasExternalCredentials) {
+    console.error("[SMS Service] Production OTP request blocked: no SMS gateway provider is configured.");
+    throw new Error("Unable to send OTP. Please try again later.");
+  }
 
   // 1. Check Fast2SMS Integration (Priority for Indian SMS)
   if (fast2SmsKey) {
@@ -169,22 +185,22 @@ export async function sendOtpSms(phone: string, otp: string, purpose = "LOGIN"):
     }
   }
 
-  // 4. Safe Development / Testing Simulation Mode
-  // Used when no external SMS gateway credentials are provided in environment
-  const hasExternalCredentials = Boolean(fast2SmsKey || msg91Key || twoFactorKey);
-  const isDevOrTest = process.env.NODE_ENV !== "production" || process.env.VITEST === "true" || !hasExternalCredentials;
+  // 4. Production fail-closed when all configured providers fail
+  if (isProduction) {
+    console.error("[SMS Service] All configured SMS providers failed in production.");
+    throw new Error("Unable to send OTP. Please try again later.");
+  }
 
-  // Always log the generated OTP to console when running in simulation mode
-  console.log(`[SMS Gateway Simulation] 🔑 Verification OTP for +91 ${normalized}: ${otp} (valid for 5 mins)`);
+  // 5. Explicit Non-Production Development / Testing Simulation Mode
+  // Only reachable when NODE_ENV !== "production"
+  console.log(`[SMS Gateway Simulation] Verification OTP for +91 ${normalized}: ${otp} (valid for 5 mins)`);
 
   return {
     success: true,
     provider: "DEVELOPMENT_SIMULATION",
-    message: isDevOrTest
-      ? `Verification code dispatched (Test mode active: ${otp})`
-      : "Verification code dispatched to your registered mobile number.",
-    isTestMode: isDevOrTest,
+    message: `Verification code dispatched (Test mode active: ${otp})`,
+    isTestMode: true,
     resendCooldownSeconds: 60,
-    devOtp: isDevOrTest ? otp : undefined,
+    devOtp: otp,
   };
 }

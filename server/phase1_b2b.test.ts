@@ -11,7 +11,7 @@ describe("TRINAYAA Phase 1 — B2B Wholesale & Bulk Enquiries Suite", () => {
   });
 
   const adminCaller = appRouter.createCaller({
-    user: { id: "usr_admin", role: "ADMIN", name: "TRINAYAA Administrator" } as any,
+    user: { id: "usr_super_admin", role: "SUPER_ADMIN", name: "TRINAYAA Administrator" } as any,
     session: {} as any,
     req: {} as any,
     res: {} as any,

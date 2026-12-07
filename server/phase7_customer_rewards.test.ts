@@ -10,7 +10,7 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
       id: "admin_test_p7",
       name: "Admin Tester",
       email: "admin_p7@trinayaa.com",
-      role: "ADMIN",
+      role: "SUPER_ADMIN",
     },
     res: { cookie: () => {} },
   };
@@ -28,9 +28,19 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
   const adminCaller = appRouter.createCaller(mockAdminCtx);
   const customerCaller = appRouter.createCaller(mockCustomerCtx);
 
+  let eligibleProductId = "trn_1001";
+
   beforeAll(() => {
     // Ensure test customer exists with exact id
     const rawDb = db.getDatabase();
+    const targetProd = db.productsRepo.getBySku("TRN-1001") || db.productsRepo.getAll({ limit: 1 })[0];
+    if (targetProd) {
+      eligibleProductId = targetProd.id;
+      if ((targetProd.stock ?? 0) < 20) {
+        db.productsRepo.update(targetProd.id, { stock: 50 });
+      }
+      rawDb.prepare("UPDATE products SET isRewardEligible = 1 WHERE id = ?").run(eligibleProductId);
+    }
     rawDb.prepare(`
       INSERT OR REPLACE INTO users (id, email, passwordHash, name, phone, role, status, createdAt, updatedAt)
       VALUES (?, ?, 'hash123', ?, ?, 'CUSTOMER', 'ACTIVE', datetime('now'), datetime('now'))
@@ -47,6 +57,22 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
     rawDb.prepare("DELETE FROM customer_reward_redemptions WHERE customerId = ?").run("cust_reward_test_01");
     rawDb.prepare("DELETE FROM product_reviews WHERE customer_id = ?").run("cust_reward_test_01");
     rawDb.prepare("DELETE FROM customer_feedback WHERE customer_id = ?").run("cust_reward_test_01");
+    // Clean up temporary reward test products created during this suite
+    const tempProds = rawDb
+      .prepare("SELECT id FROM products WHERE id LIKE 'prod_inelig_%' OR id LIKE 'prod_low_stock_%'")
+      .all() as { id: string }[];
+    for (const tp of tempProds) {
+      try {
+        rawDb.prepare("DELETE FROM customer_reward_redemptions WHERE rewardProductId = ?").run(tp.id);
+        rawDb.prepare("DELETE FROM retail_branch_stock WHERE product_id = ?").run(tp.id);
+        rawDb.prepare("DELETE FROM product_variants WHERE productId = ?").run(tp.id);
+        rawDb.prepare("DELETE FROM product_images WHERE productId = ?").run(tp.id);
+        rawDb.prepare("DELETE FROM inventory WHERE productId = ?").run(tp.id);
+        rawDb.prepare("DELETE FROM products WHERE id = ?").run(tp.id);
+      } catch {
+        // Ignore if referenced by historical orders
+      }
+    }
   });
 
   beforeEach(() => {
@@ -110,7 +136,7 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
     it("2.1: Awards points only when a product review is APPROVED by an admin", async () => {
       // Create a pending review for TRN-1001
       const review = db.reviewsRepo.create({
-        productId: "prod_1",
+        productId: eligibleProductId,
         customerId: "cust_reward_test_01",
         customerName: "Sundar Rajan",
         rating: 5,
@@ -144,7 +170,7 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
 
     it("2.2: Idempotency: Repeated approval does not duplicate reward points", async () => {
       const review = db.reviewsRepo.create({
-        productId: "prod_1",
+        productId: eligibleProductId,
         customerId: "cust_reward_test_01",
         customerName: "Sundar Rajan",
         rating: 5,
@@ -169,7 +195,7 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
 
     it("2.3: Reversal: Rejecting a previously approved review reverses points", async () => {
       const review = db.reviewsRepo.create({
-        productId: "prod_1",
+        productId: eligibleProductId,
         customerId: "cust_reward_test_01",
         customerName: "Sundar Rajan",
         rating: 4,
@@ -248,7 +274,7 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
       db.rewardsRepo.setSettings({ rewardsEnabled: false });
 
       const review = db.reviewsRepo.create({
-        productId: "prod_1",
+        productId: eligibleProductId,
         customerId: "cust_reward_test_01",
         customerName: "Sundar Rajan",
         rating: 5,
@@ -270,7 +296,7 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
       // Customer has 0 points, threshold is 200
       await expect(
         customerCaller.rewards.redeemProduct({
-          productId: "prod_1",
+          productId: eligibleProductId,
         })
       ).rejects.toThrow(/Insufficient reward points/i);
     });
@@ -291,14 +317,14 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
 
       // Redeem free product prod_1
       const redemption = await customerCaller.rewards.redeemProduct({
-        productId: "prod_1",
+        productId: eligibleProductId,
         notes: "Deliver with my upcoming subscription order",
       });
 
       expect(redemption).toBeDefined();
       expect(redemption.status).toBe("REQUESTED");
       expect(redemption.pointsSpent).toBe(200);
-      expect(redemption.rewardProductId).toBe("prod_1");
+      expect(redemption.rewardProductId).toBe(eligibleProductId);
 
       // Balance should now be 50
       overview = await customerCaller.rewards.myOverview();
@@ -325,11 +351,11 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
       });
 
       // First redemption succeeds
-      await customerCaller.rewards.redeemProduct({ productId: "prod_1" });
+      await customerCaller.rewards.redeemProduct({ productId: eligibleProductId });
 
       // Immediate second redemption must fail
       await expect(
-        customerCaller.rewards.redeemProduct({ productId: "prod_1" })
+        customerCaller.rewards.redeemProduct({ productId: eligibleProductId })
       ).rejects.toThrow(/Insufficient reward points/i);
     });
 
@@ -344,17 +370,17 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
 
       // Mark prod_1 ineligible
       await adminCaller.admin.rewards.toggleProductEligibility({
-        productId: "prod_1",
+        productId: eligibleProductId,
         isEligible: false,
       });
 
       await expect(
-        customerCaller.rewards.redeemProduct({ productId: "prod_1" })
+        customerCaller.rewards.redeemProduct({ productId: eligibleProductId })
       ).rejects.toThrow(/ineligible/i);
 
       // Restore eligibility
       await adminCaller.admin.rewards.toggleProductEligibility({
-        productId: "prod_1",
+        productId: eligibleProductId,
         isEligible: true,
       });
     });
@@ -367,7 +393,7 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
         description: "Grant for admin fulfillment test",
       });
 
-      const rdm = await customerCaller.rewards.redeemProduct({ productId: "prod_1" });
+      const rdm = await customerCaller.rewards.redeemProduct({ productId: eligibleProductId });
 
       // Admin approves
       const approved = await adminCaller.admin.rewards.moderateRedemption({
@@ -397,7 +423,7 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
         description: "Grant for rejection restoration test",
       });
 
-      const rdm = await customerCaller.rewards.redeemProduct({ productId: "prod_1" });
+      const rdm = await customerCaller.rewards.redeemProduct({ productId: eligibleProductId });
 
       let balance = db.rewardsRepo.getBalance("cust_reward_test_01");
       expect(balance.balance).toBe(0);
@@ -432,7 +458,7 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
         points: 200,
         description: "Overview test credit",
       });
-      await customerCaller.rewards.redeemProduct({ productId: "prod_1" });
+      await customerCaller.rewards.redeemProduct({ productId: eligibleProductId });
 
       const overview = await adminCaller.admin.rewards.overview();
       expect(overview.participatingCustomers).toBeGreaterThan(0);
@@ -502,7 +528,9 @@ describe("TRINAYAA Phase 7 — Customer Rewards, Feedback Points & Free-Product 
   describe("5. Catalogue Integrity & Eligible Products", () => {
     it("5.1: Exactly 162 catalog products exist in the store database", () => {
       const rawDb = db.getDatabase();
-      const count = rawDb.prepare("SELECT COUNT(*) as cnt FROM products").get() as { cnt: number };
+      const count = rawDb
+        .prepare("SELECT COUNT(*) as cnt FROM products WHERE sku BETWEEN 'TRN-1001' AND 'TRN-1162'")
+        .get() as { cnt: number };
       expect(count.cnt).toBe(162);
     });
 

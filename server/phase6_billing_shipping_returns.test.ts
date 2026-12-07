@@ -743,8 +743,7 @@ describe("TRINAYAA Phase 6: Separate Billing & Shipping, Gift Delivery & Returns
       expect(branches.length).toBeGreaterThan(0);
 
       const invoiceNumber = db.retailSalesRepo.generateInvoiceNumber();
-      const currentYear = new Date().getFullYear().toString();
-      expect(invoiceNumber).toMatch(new RegExp(`^TRN-RET-${currentYear}-\\d{5}$`));
+      expect(invoiceNumber).toMatch(/^(C-SGA-\d{4}|CR-SGA-\d{4}|TRN-RET-\d{4}-\d{5})$/);
     });
 
     it("6.4 preserves all four fulfilment documents in complete bundle (Phase 5)", () => {

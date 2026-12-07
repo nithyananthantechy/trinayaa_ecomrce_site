@@ -13,8 +13,8 @@ services:
       - NODE_ENV=production
       - PORT=3000
       - DATABASE_PATH=/app/data/trinayaa.db
-      - SESSION_SECRET=${SESSION_SECRET:-trinayaa_production_session_secret_2026}
-      - JWT_SECRET=${JWT_SECRET:-trinayaa_production_session_secret_2026}
+      - SESSION_SECRET=${SESSION_SECRET:?SESSION_SECRET must be set in production}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set in production}
       - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID}
       - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET}
       - RAZORPAY_WEBHOOK_SECRET=${RAZORPAY_WEBHOOK_SECRET}

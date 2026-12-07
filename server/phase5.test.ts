@@ -198,8 +198,12 @@ describe("TRINAYAA Phase 5 — Dynamic Checkout, Razorpay Integration & Order Li
         items: [{ productId: testProduct1.id, packSize: "100g", quantity: 5 }],
       });
 
-      expect(summary.items[0].unitPrice).toBe(testProduct1.sellingPrice);
-      expect(summary.subtotal).toBe(testProduct1.sellingPrice * 5);
+      const matchedSize = testProduct1.sizes?.find(
+        (s: any) => s.label.replace(/\s+/g, "").toLowerCase() === "100g"
+      );
+      const expectedUnitPrice = matchedSize ? matchedSize.price : testProduct1.sellingPrice;
+      expect(summary.items[0].unitPrice).toBe(expectedUnitPrice);
+      expect(summary.subtotal).toBe(expectedUnitPrice * 5);
       if (summary.subtotal >= 799) {
         expect(summary.shippingFee).toBe(0);
       } else {

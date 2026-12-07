@@ -51,7 +51,7 @@ describe("TRINAYAA Phase 3 — New Product Enquiry System Suite", () => {
     email: "phase3_admin@trinayaa.test",
     name: "Store Manager Erode",
     phone: "9876543222",
-    role: "ADMIN",
+    role: "SUPER_ADMIN",
   };
 
   let createdEnquiryA1: any;

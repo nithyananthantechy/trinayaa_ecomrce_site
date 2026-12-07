@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import * as db from "./db.ts";
 import { appRouter } from "./routers.ts";
 import { TRPCError } from "@trpc/server";
@@ -38,6 +38,7 @@ describe("TRINAYAA Phase 7: Product Subscriptions & Recurring Delivery Managemen
   let customerCaller: any;
   let otherCustomerCaller: any;
   let adminCaller: any;
+  const createdTempProductIds: string[] = [];
   let retailCaller: any;
   let guestCaller: any;
 
@@ -196,6 +197,7 @@ describe("TRINAYAA Phase 7: Product Subscriptions & Recurring Delivery Managemen
     const database = db.getDatabase();
     const ts = Date.now();
     const ineligId = "prod_inelig_" + ts;
+    createdTempProductIds.push(ineligId);
     database.prepare(`
       INSERT INTO products (id, sku, nameEn, nameTa, slug, sellingPrice, mrp, discountPrice, stock, isSubscriptionEligible, status, createdAt, updatedAt)
       VALUES (?, ?, 'Limited Seasonal Saffron', 'குங்குமப்பூ', ?, 999, 1200, 999, 10, 0, 'Published', datetime('now'), datetime('now'))
@@ -572,6 +574,7 @@ describe("TRINAYAA Phase 7: Product Subscriptions & Recurring Delivery Managemen
     const database = db.getDatabase();
     const ts = Date.now();
     const lowStockProdId = "prod_low_stock_" + ts;
+    createdTempProductIds.push(lowStockProdId);
     database.prepare(`
       INSERT INTO products (id, sku, nameEn, nameTa, slug, sellingPrice, mrp, discountPrice, stock, isSubscriptionEligible, isCodAvailable, status, createdAt, updatedAt)
       VALUES (?, ?, 'Rare Red Sandalwood Powder', 'சந்தனம்', ?, 450, 500, 450, 10, 1, 1, 'Published', datetime('now'), datetime('now'))
@@ -707,5 +710,31 @@ describe("TRINAYAA Phase 7: Product Subscriptions & Recurring Delivery Managemen
     await expect(
       retailCaller.admin.subscriptions.processDueCycles()
     ).rejects.toThrow(/permission|Access denied|forbidden|admin only/i);
+  });
+
+  afterAll(() => {
+    const database = db.getDatabase();
+    for (const prodId of createdTempProductIds) {
+      try {
+        database
+          .prepare(
+            "DELETE FROM subscription_cycles WHERE subscriptionId IN (SELECT id FROM subscriptions WHERE productId = ?)"
+          )
+          .run(prodId);
+        database
+          .prepare(
+            "DELETE FROM subscription_items WHERE subscriptionId IN (SELECT id FROM subscriptions WHERE productId = ?)"
+          )
+          .run(prodId);
+        database.prepare("DELETE FROM subscriptions WHERE productId = ?").run(prodId);
+        database.prepare("DELETE FROM retail_branch_stock WHERE product_id = ?").run(prodId);
+        database.prepare("DELETE FROM product_variants WHERE productId = ?").run(prodId);
+        database.prepare("DELETE FROM product_images WHERE productId = ?").run(prodId);
+        database.prepare("DELETE FROM inventory WHERE productId = ?").run(prodId);
+        database.prepare("DELETE FROM products WHERE id = ?").run(prodId);
+      } catch {
+        // Ignore if referenced by historical records
+      }
+    }
   });
 });

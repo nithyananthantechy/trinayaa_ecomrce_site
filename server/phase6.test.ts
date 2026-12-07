@@ -138,15 +138,15 @@ describe("TRINAYAA Phase 6 — Telegram Admin Bot & Advanced Workflows Suite", (
   // ==========================================
   describe("1. Customer Privacy & Data Masking", () => {
     it("1.1: Correctly masks customer phone numbers", () => {
-      expect(maskPhone("9876543210")).toBe("98765*****");
-      expect(maskPhone("+919876543210")).toBe("+9198********");
+      expect(maskPhone("9876543210")).toBe("98765•••••");
+      expect(maskPhone("+919876543210")).toBe("+9198•••••");
       expect(maskPhone("")).toBe("N/A");
       expect(maskPhone(null)).toBe("N/A");
     });
 
     it("1.2: Correctly masks customer email addresses", () => {
-      expect(maskEmail("kavitha@example.com")).toBe("k***@example.com");
-      expect(maskEmail("admin.trinayaa@herbal.in")).toBe("a***@herbal.in");
+      expect(maskEmail("kavitha@example.com")).toBe("k•••@example.com");
+      expect(maskEmail("admin.trinayaa@herbal.in")).toBe("a•••@herbal.in");
       expect(maskEmail("")).toBe("N/A");
       expect(maskEmail("invalid-email")).toBe("N/A");
     });

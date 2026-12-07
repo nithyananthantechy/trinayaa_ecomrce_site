@@ -35,7 +35,7 @@ describe("TRINAYAA Phase 3 — Support Helpdesk, Customer Feedback & Wishlist Su
       password: "AdminPassword123!",
       name: "Support Lead Priya",
       phone: "9843200999",
-      role: "ADMIN",
+      role: "SUPER_ADMIN",
     });
 
     callerA = appRouter.createCaller({

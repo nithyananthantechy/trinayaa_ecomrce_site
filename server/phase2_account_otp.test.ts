@@ -229,7 +229,7 @@ describe("TRINAYAA Phase 2 — Customer Account, Address Book & Mobile OTP Suite
   // 3. MOBILE OTP AUTHENTICATION TESTS
   // ==========================================
   describe("3. Mobile OTP Authentication & Rate Limiting", () => {
-    const testPhone = "9843200111";
+    const testPhone = "98" + String(Date.now()).slice(-8);
     let generatedOtp: string;
 
     it("3.1: Valid OTP request returns success, resend cooldown, and dev test code", async () => {

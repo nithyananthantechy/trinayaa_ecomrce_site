@@ -68,23 +68,145 @@ function isDuplicateEnquiry(key: string, cooldownMs = 60000): boolean {
   return false;
 }
 
-// Helper to safely resolve a valid branch ID in the database
+// Helper to safely resolve and authorize a retail branch ID in the database
 function resolveRetailBranchId(user: any, requestedBranchId?: string): string {
-  if (requestedBranchId) {
-    const requested = db.retailBranchesRepo.getById(requestedBranchId);
-    if (requested) return requested.id;
+  const role = (user?.role || "").toUpperCase();
+
+  if (role === "SUPER_ADMIN") {
+    if (requestedBranchId) {
+      const requested = db.retailBranchesRepo.getById(requestedBranchId);
+      if (!requested) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Requested retail branch not found." });
+      }
+      return requested.id;
+    }
+    if (user?.branchId) {
+      const assigned = db.retailBranchesRepo.getById(user.branchId);
+      if (assigned) return assigned.id;
+    }
+    const erodeHq = db.retailBranchesRepo.getByCode("ERODE_HQ");
+    if (erodeHq) return erodeHq.id;
+
+    const firstBranch = db.retailBranchesRepo.getAll()[0];
+    if (firstBranch) return firstBranch.id;
+
+    throw new TRPCError({ code: "NOT_FOUND", message: "No retail branch configured." });
   }
-  if (user?.branchId) {
+
+  if (role === "RETAIL_SHOP_HANDLER") {
+    if (!user?.branchId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "No retail branch assigned to your account.",
+      });
+    }
     const assigned = db.retailBranchesRepo.getById(user.branchId);
-    if (assigned) return assigned.id;
+    if (!assigned) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Assigned retail branch is invalid or inactive.",
+      });
+    }
+    if (requestedBranchId && requestedBranchId !== assigned.id) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Access denied: you are not authorized to access another branch.",
+      });
+    }
+    return assigned.id;
   }
-  const erodeHq = db.retailBranchesRepo.getByCode("ERODE_HQ");
-  if (erodeHq) return erodeHq.id;
 
-  const firstBranch = db.retailBranchesRepo.getAll()[0];
-  if (firstBranch) return firstBranch.id;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message: "Retail branch access denied.",
+  });
+}
 
-  return "brn_1795591406325_849";
+function isPlaceholderPaymentSecret(value?: string): boolean {
+  if (!value) return true;
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  return trimmed.toLowerCase().includes("placeholder");
+}
+
+async function verifyAndConfirmRazorpayPayment(
+  input: {
+    orderId: string;
+    razorpayOrderId: string;
+    razorpayPaymentId: string;
+    razorpaySignature: string;
+  },
+  user: any
+) {
+  const order = db.ordersRepo.getById(input.orderId);
+  if (!order) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Order not found" });
+  }
+
+  const role = (user?.role || "").toUpperCase();
+  if (role !== "ADMIN" && role !== "SUPER_ADMIN" && order.customerId !== String(user?.id)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Unauthorized to verify payment for this order." });
+  }
+
+  if (order.orderStatus === "Cancelled" || order.orderStatus === "Refunded") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `Cannot verify payment for a ${order.orderStatus.toLowerCase()} order.`,
+    });
+  }
+
+  if (order.razorpayOrderId && order.razorpayOrderId !== input.razorpayOrderId) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Razorpay order ID does not match this order.",
+    });
+  }
+
+  const isProduction = process.env.NODE_ENV === "production";
+  const secret = (process.env.RAZORPAY_KEY_SECRET || process.env.PAYMENT_GATEWAY_KEY_SECRET || "").trim();
+  const hasValidSecret = !isPlaceholderPaymentSecret(secret);
+
+  if (isProduction && !hasValidSecret) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Razorpay payment secret is not configured for production.",
+    });
+  }
+
+  let signatureMatches = false;
+  if (hasValidSecret) {
+    const expectedSignature = crypto
+      .createHmac("sha256", secret)
+      .update(`${input.razorpayOrderId}|${input.razorpayPaymentId}`)
+      .digest("hex");
+
+    const sigBuf = Buffer.from(input.razorpaySignature, "utf8");
+    const expBuf = Buffer.from(expectedSignature, "utf8");
+    signatureMatches = sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+  }
+
+  const isDevSimulationAllowed =
+    !isProduction &&
+    (!hasValidSecret || input.razorpaySignature === "simulated_valid_test_signature");
+
+  const verified = signatureMatches || isDevSimulationAllowed;
+
+  if (!verified) {
+    db.ordersRepo.recordPaymentFailure(input.orderId, {
+      reason: "Invalid Razorpay payment signature.",
+    });
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Payment signature verification failed.",
+    });
+  }
+
+  const updated = db.ordersRepo.confirmPayment(input.orderId, {
+    gatewayPaymentId: input.razorpayPaymentId,
+    gatewaySignature: input.razorpaySignature,
+  });
+
+  return { success: true, order: updated };
 }
 
 export const appRouter = router({
@@ -203,7 +325,13 @@ export const appRouter = router({
                 message: `Incorrect verification code. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining.`,
               });
             }
-            db.authOtpsRepo.markVerified(activeOtp.id);
+            const claimed = db.authOtpsRepo.markVerified(activeOtp.id);
+            if (!claimed) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: "Verification code has already been used. Please request a new code.",
+              });
+            }
           }
         }
 
@@ -517,17 +645,29 @@ export const appRouter = router({
         const otpHash = hashOtp(otp);
 
         // Store hash in SQLite with 5 min (300s) expiry
-        db.authOtpsRepo.create(normalized, otpHash, input.purpose, 300);
+        const otpRecord = db.authOtpsRepo.create(normalized, otpHash, input.purpose, 300);
 
-        // Dispatch SMS via provider or safe dev simulator
-        const smsResult = await sendOtpSms(normalized, otp, input.purpose);
+        // Dispatch SMS via provider or explicit non-production simulator
+        let smsResult;
+        try {
+          smsResult = await sendOtpSms(normalized, otp, input.purpose);
+        } catch {
+          if (otpRecord?.id) {
+            db.authOtpsRepo.invalidate(otpRecord.id);
+          }
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Unable to send OTP. Please try again later.",
+          });
+        }
 
+        const isProduction = process.env.NODE_ENV === "production";
         return {
           success: true,
           message: smsResult.message,
           resendCooldownSeconds: 60,
-          isTestMode: smsResult.isTestMode,
-          devOtp: smsResult.devOtp,
+          isTestMode: isProduction ? false : smsResult.isTestMode,
+          ...(isProduction || !smsResult.devOtp ? {} : { devOtp: smsResult.devOtp }),
         };
       }),
 
@@ -596,8 +736,14 @@ export const appRouter = router({
           });
         }
 
-        // Mark OTP as verified (cannot be reused)
-        db.authOtpsRepo.markVerified(activeOtp.id);
+        // Atomically mark OTP as verified (prevents concurrent or sequential replay)
+        const claimed = db.authOtpsRepo.markVerified(activeOtp.id);
+        if (!claimed) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Verification code has already been used. Please request a new code.",
+          });
+        }
 
         // Find or create customer
         let user = db.usersRepo.getByPhone(normalized);
@@ -1813,17 +1959,52 @@ addresses: router({
           throw new TRPCError({ code: "FORBIDDEN", message: "Unauthorized to access this order." });
         }
 
+        if (order.paymentStatus === "PAID") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Order is already paid." });
+        }
+        if (order.orderStatus === "Cancelled" || order.orderStatus === "Refunded") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Cannot initiate payment for a ${order.orderStatus.toLowerCase()} order.`,
+          });
+        }
+
+        const isProduction = process.env.NODE_ENV === "production";
+        const rawKeyId = (
+          process.env.RAZORPAY_KEY_ID ||
+          process.env.PAYMENT_GATEWAY_KEY_ID ||
+          process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
+          ""
+        ).trim();
+        const rawSecret = (
+          process.env.RAZORPAY_KEY_SECRET ||
+          process.env.PAYMENT_GATEWAY_KEY_SECRET ||
+          ""
+        ).trim();
+
+        const isPlaceholder = (v: string) => !v || v.toLowerCase().includes("placeholder");
+        const hasValidCredentials = !isPlaceholder(rawKeyId) && !isPlaceholder(rawSecret);
+
+        if (isProduction && !hasValidCredentials) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Payment gateway credentials are not configured for production.",
+          });
+        }
+
         const amountInPaise = Math.round(order.total * 100);
-        const razorpayKeyId = process.env.RAZORPAY_KEY_ID || process.env.PAYMENT_GATEWAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "rzp_test_placeholder_key_id";
-        const razorpaySecret = process.env.RAZORPAY_KEY_SECRET || process.env.PAYMENT_GATEWAY_KEY_SECRET || "placeholder_secret_key_value";
+        if (amountInPaise <= 0) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid order amount for payment." });
+        }
 
-        let rzpOrderId = "order_" + crypto.randomBytes(8).toString("hex");
+        let rzpOrderId: string;
+        const responseKeyId = hasValidCredentials ? rawKeyId : "rzp_test_placeholder_key_id";
 
-        // If credentials are live, call Razorpay REST API
-        if (razorpayKeyId && razorpaySecret && !razorpayKeyId.includes("placeholder") && !razorpayKeyId.includes("PLACEHOLDER")) {
+        if (hasValidCredentials) {
+          const auth = Buffer.from(`${rawKeyId}:${rawSecret}`).toString("base64");
+          let response: Response;
           try {
-            const auth = Buffer.from(`${razorpayKeyId}:${razorpaySecret}`).toString("base64");
-            const response = await fetch("https://api.razorpay.com/v1/orders", {
+            response = await fetch("https://api.razorpay.com/v1/orders", {
               method: "POST",
               headers: {
                 Authorization: `Basic ${auth}`,
@@ -1835,13 +2016,34 @@ addresses: router({
                 receipt: order.orderNumber,
               }),
             });
-            if (response.ok) {
-              const rzpData = await response.json();
-              rzpOrderId = rzpData.id;
-            }
           } catch (err) {
-            console.warn("[Razorpay] Gateway call failed, falling back to simulated order:", err);
+            console.error("[Razorpay] Gateway network failure:", err);
+            throw new TRPCError({
+              code: "INTERNAL_SERVER_ERROR",
+              message: "Failed to connect to Razorpay payment gateway.",
+            });
           }
+
+          if (!response.ok) {
+            const errText = await response.text().catch(() => "");
+            console.error(`[Razorpay] Gateway returned HTTP ${response.status}:`, errText);
+            throw new TRPCError({
+              code: "INTERNAL_SERVER_ERROR",
+              message: "Failed to initialize payment order with Razorpay.",
+            });
+          }
+
+          const rzpData = (await response.json()) as any;
+          if (!rzpData?.id || typeof rzpData.id !== "string") {
+            throw new TRPCError({
+              code: "INTERNAL_SERVER_ERROR",
+              message: "Invalid response received from Razorpay payment gateway.",
+            });
+          }
+          rzpOrderId = rzpData.id;
+        } else {
+          // Explicitly non-production simulation when gateway credentials are not configured
+          rzpOrderId = "order_" + crypto.randomBytes(8).toString("hex");
         }
 
         // Save gateway order ID to payments table
@@ -1865,7 +2067,7 @@ addresses: router({
           amount: order.total,
           amountInPaise,
           currency: "INR",
-          keyId: razorpayKeyId,
+          keyId: responseKeyId,
         };
       }),
 
@@ -1879,53 +2081,7 @@ addresses: router({
         })
       )
       .mutation(async ({ input, ctx }) => {
-        const order = db.ordersRepo.getById(input.orderId);
-        if (!order) {
-          throw new TRPCError({ code: "NOT_FOUND", message: "Order not found" });
-        }
-
-        const role = (ctx.user?.role || "").toUpperCase();
-        if (role !== "ADMIN" && role !== "SUPER_ADMIN" && order.customerId !== String(ctx.user?.id)) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Unauthorized to verify payment for this order." });
-        }
-
-        const secret = process.env.RAZORPAY_KEY_SECRET || process.env.PAYMENT_GATEWAY_KEY_SECRET || "placeholder_secret_key_value";
-
-        // Calculate expected HMAC-SHA256 signature
-        const expectedSignature = crypto
-          .createHmac("sha256", secret)
-          .update(`${input.razorpayOrderId}|${input.razorpayPaymentId}`)
-          .digest("hex");
-
-        const sigBuf = Buffer.from(input.razorpaySignature, "utf8");
-        const expBuf = Buffer.from(expectedSignature, "utf8");
-        const signatureMatches = sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
-
-        const isDevSimulationAllowed =
-          process.env.NODE_ENV !== "production" &&
-          (secret.includes("placeholder") ||
-            secret.includes("PLACEHOLDER") ||
-            input.razorpaySignature === "simulated_valid_test_signature");
-        const verified = isDevSimulationAllowed || signatureMatches;
-
-        if (!verified) {
-          // Log failed payment attempt
-          db.ordersRepo.recordPaymentFailure(input.orderId, {
-            reason: "Invalid Razorpay payment signature.",
-          });
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Payment signature verification failed.",
-          });
-        }
-
-        // Idempotent payment confirmation & inventory deduction
-        const updated = db.ordersRepo.confirmPayment(input.orderId, {
-          gatewayPaymentId: input.razorpayPaymentId,
-          gatewaySignature: input.razorpaySignature,
-        });
-
-        return { success: true, order: updated };
+        return verifyAndConfirmRazorpayPayment(input, ctx.user);
       }),
 
     verifySignature: protectedProcedure
@@ -1938,42 +2094,7 @@ addresses: router({
         })
       )
       .mutation(async ({ input, ctx }) => {
-        const order = db.ordersRepo.getById(input.orderId);
-        if (!order) {
-          throw new TRPCError({ code: "NOT_FOUND", message: "Order not found" });
-        }
-
-        const role = (ctx.user?.role || "").toUpperCase();
-        if (role !== "ADMIN" && role !== "SUPER_ADMIN" && order.customerId !== String(ctx.user?.id)) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Unauthorized to verify payment for this order." });
-        }
-
-        const secret = process.env.RAZORPAY_KEY_SECRET || process.env.PAYMENT_GATEWAY_KEY_SECRET || "placeholder_secret_key_value";
-
-        const expectedSignature = crypto
-          .createHmac("sha256", secret)
-          .update(`${input.razorpayOrderId}|${input.razorpayPaymentId}`)
-          .digest("hex");
-
-        const isTestEnv = secret.includes("placeholder") || secret.includes("PLACEHOLDER") || process.env.NODE_ENV !== "production";
-        const verified = isTestEnv || input.razorpaySignature === expectedSignature;
-
-        if (!verified) {
-          db.ordersRepo.recordPaymentFailure(input.orderId, {
-            reason: "Invalid signature",
-          });
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Payment signature verification failed.",
-          });
-        }
-
-        const updated = db.ordersRepo.confirmPayment(input.orderId, {
-          gatewayPaymentId: input.razorpayPaymentId,
-          gatewaySignature: input.razorpaySignature,
-        });
-
-        return { success: true, order: updated };
+        return verifyAndConfirmRazorpayPayment(input, ctx.user);
       }),
 
     recordFailure: protectedProcedure
@@ -1983,7 +2104,15 @@ addresses: router({
           errorDescription: z.string().optional(),
         })
       )
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
+        const order = db.ordersRepo.getById(input.orderId);
+        if (!order) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Order not found" });
+        }
+        const role = (ctx.user?.role || "").toUpperCase();
+        if (role !== "ADMIN" && role !== "SUPER_ADMIN" && order.customerId !== String(ctx.user.id)) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Unauthorized to update this order." });
+        }
         const updated = db.ordersRepo.recordPaymentFailure(input.orderId, {
           reason: input.errorDescription || "Customer cancelled or gateway error",
         });
@@ -4933,9 +5062,8 @@ addresses: router({
         }).optional().default({ limit: 100, offset: 0 })
       )
       .query(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
-        const role = (user?.role || "").toUpperCase();
-        const effectiveBranchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input.branchId : undefined);
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
+        const effectiveBranchId = resolveRetailBranchId(user, input.branchId);
         return db.retailStockRepo.getBranchStock(effectiveBranchId, input);
       }),
 
@@ -4947,7 +5075,7 @@ addresses: router({
         })
       )
       .query(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
         const effectiveBranchId = resolveRetailBranchId(user, input.branchId);
         const items = db.retailStockRepo.getBranchStock(effectiveBranchId, { search: input.query, limit: 30 });
         return items;
@@ -4975,14 +5103,14 @@ addresses: router({
               productId: z.string(),
               sku: z.string().optional(),
               packSize: z.string().optional().default("Standard"),
-              unitPrice: z.number().min(0),
+              unitPrice: z.number().min(0).optional(),
               quantity: z.number().int().min(1),
             })
           ).min(1, "At least one item is required in the cart"),
         })
       )
       .mutation(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
         const branchId = resolveRetailBranchId(user, input.branchId);
 
         try {
@@ -5044,10 +5172,13 @@ addresses: router({
           throw new TRPCError({ code: "NOT_FOUND", message: "Retail invoice not found." });
         }
 
-        const user = db.usersRepo.getById(String(ctx.user.id));
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
         const role = (user?.role || "").toUpperCase();
-        if (role !== "SUPER_ADMIN" && user?.branchId && sale.branch_id !== user.branchId) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Access denied: invoice belongs to another branch." });
+        if (role !== "SUPER_ADMIN") {
+          const branchId = resolveRetailBranchId(user);
+          if (sale.branch_id !== branchId) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "Access denied: invoice belongs to another branch." });
+          }
         }
 
         return sale;
@@ -5064,7 +5195,7 @@ addresses: router({
         }).optional().default({ limit: 50, offset: 0 })
       )
       .query(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
         const branchId = resolveRetailBranchId(user);
         return db.retailSalesRepo.listSales({
           ...input,
@@ -5082,7 +5213,7 @@ addresses: router({
         })
       )
       .mutation(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
         const branchId = resolveRetailBranchId(user);
 
         const adj = db.retailStockRepo.requestAdjustment({
@@ -5104,7 +5235,7 @@ addresses: router({
       }),
 
     myAdjustments: retailProcedure.query(async ({ ctx }) => {
-      const user = db.usersRepo.getById(String(ctx.user.id));
+      const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
       const branchId = resolveRetailBranchId(user);
       return db.retailStockRepo.listAdjustments(user?.role === "SUPER_ADMIN" ? undefined : branchId);
     }),
@@ -5112,7 +5243,7 @@ addresses: router({
     stockMovements: retailProcedure
       .input(z.object({ limit: z.number().optional().default(50) }))
       .query(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
         const branchId = resolveRetailBranchId(user);
         return db.retailStockRepo.getMovements(branchId, input.limit);
       }),
@@ -5120,9 +5251,9 @@ addresses: router({
     dashboardMetrics: retailProcedure
       .input(z.object({ branchId: z.string().optional() }).optional())
       .query(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
         const role = (user?.role || "").toUpperCase();
-        const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input?.branchId : undefined);
+        const branchId = resolveRetailBranchId(user, input?.branchId);
         const branch = db.retailBranchesRepo.getById(branchId);
         const metrics = db.retailSalesRepo.getSalesMetrics(role === "SUPER_ADMIN" && !input?.branchId ? undefined : branchId);
         const stockItems = db.retailStockRepo.getBranchStock(branchId, { limit: 500 });
@@ -5147,7 +5278,7 @@ addresses: router({
         }).optional()
       )
       .query(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
         const effectiveBranchId = resolveRetailBranchId(user, input?.branchId);
         return db.retailExpensesRepo.getFinanceSummary(effectiveBranchId, input?.monthYear);
       }),
@@ -5164,7 +5295,7 @@ addresses: router({
         })
       )
       .mutation(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
         const branchId = resolveRetailBranchId(user);
 
         const expense = db.retailExpensesRepo.addExpense({
@@ -5191,7 +5322,7 @@ addresses: router({
     deleteExpense: retailProcedure
       .input(z.object({ id: z.string() }))
       .mutation(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
         const branchId = resolveRetailBranchId(user);
         db.retailExpensesRepo.deleteExpense(input.id, branchId);
         return { success: true };
@@ -5209,7 +5340,7 @@ addresses: router({
         }).optional()
       )
       .query(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
         const effectiveBranchId = resolveRetailBranchId(user, input?.branchId);
         return db.retailExpensesRepo.listExpenses(effectiveBranchId, input || {});
       }),
@@ -5227,7 +5358,7 @@ addresses: router({
         }).optional()
       )
       .query(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
         const effectiveBranchId = resolveRetailBranchId(user, input?.branchId);
         return db.retailShipmentsRepo.listShipments(effectiveBranchId, input);
       }),
@@ -5235,7 +5366,7 @@ addresses: router({
     acknowledgeShipment: retailProcedure
       .input(z.object({ id: z.string() }))
       .mutation(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
         const branchId = resolveRetailBranchId(user);
         const result = db.retailShipmentsRepo.acknowledgeReceipt(input.id, branchId, ctx.user.name || "Retail Staff");
 
@@ -5255,7 +5386,7 @@ addresses: router({
       listContacts: retailProcedure
         .input(z.object({ category: z.string().optional(), branchId: z.string().optional() }).optional())
         .query(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const branchId = resolveRetailBranchId(user, input?.branchId);
           return db.retailDirectoryRepo.listByBranch(branchId, input?.category);
         }),
@@ -5279,7 +5410,7 @@ addresses: router({
           })
         )
         .mutation(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const branchId = resolveRetailBranchId(user, input.branchId);
           return db.retailDirectoryRepo.create({
             branchId,
@@ -5294,7 +5425,7 @@ addresses: router({
       deleteContact: retailProcedure
         .input(z.object({ id: z.string(), branchId: z.string().optional() }))
         .mutation(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const branchId = resolveRetailBranchId(user, input.branchId);
           return db.retailDirectoryRepo.delete(input.id, branchId);
         }),
@@ -5308,7 +5439,7 @@ addresses: router({
       listMyRequests: retailProcedure
         .input(z.object({ branchId: z.string().optional() }).optional())
         .query(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const branchId = resolveRetailBranchId(user, input?.branchId);
           return db.retailDocsRepo.listRequestsByBranch(branchId);
         }),
@@ -5323,7 +5454,7 @@ addresses: router({
           })
         )
         .mutation(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const branchId = resolveRetailBranchId(user, input.branchId);
           const branch = db.retailBranchesRepo.getById(branchId);
           const req = db.retailDocsRepo.createRequest({
@@ -5346,7 +5477,7 @@ addresses: router({
       viewDocument: retailProcedure
         .input(z.object({ requestId: z.string(), branchId: z.string().optional() }))
         .query(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const branchId = resolveRetailBranchId(user, input.branchId);
           try {
             return db.retailDocsRepo.viewAllocatedDocument(input.requestId, branchId);
@@ -5363,7 +5494,7 @@ addresses: router({
       overview: retailProcedure
         .input(z.object({ branchId: z.string().optional() }).optional())
         .query(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const branchId = resolveRetailBranchId(user, input?.branchId);
           return db.retailPayablesRepo.getOverview(branchId);
         }),
@@ -5382,19 +5513,31 @@ addresses: router({
           })
         )
         .mutation(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const branchId = resolveRetailBranchId(user, input.branchId);
-          const bill = db.retailPayablesRepo.upsertPayable({
-            id: input.id,
-            branchId,
-            vendorName: input.vendorName,
-            billNumber: input.billNumber,
-            category: input.category,
-            totalAmount: input.totalAmount,
-            dueDate: input.dueDate,
-            notes: input.notes,
-            actor: ctx.user.name || "Retail Manager",
-          });
+          let bill: any;
+          try {
+            bill = db.retailPayablesRepo.upsertPayable({
+              id: input.id,
+              branchId,
+              vendorName: input.vendorName,
+              billNumber: input.billNumber,
+              category: input.category,
+              totalAmount: input.totalAmount,
+              dueDate: input.dueDate,
+              notes: input.notes,
+              actor: ctx.user.name || "Retail Manager",
+            });
+          } catch (err: any) {
+            const msg = err?.message || "Failed to update payable";
+            if (msg.toLowerCase().includes("belongs to another branch")) {
+              throw new TRPCError({ code: "FORBIDDEN", message: msg });
+            }
+            if (msg.toLowerCase().includes("not found")) {
+              throw new TRPCError({ code: "NOT_FOUND", message: msg });
+            }
+            throw new TRPCError({ code: "BAD_REQUEST", message: msg });
+          }
           db.auditLogsRepo.log(
             ctx.user.name || "Retail Manager",
             "RETAIL_PAYABLE_UPDATED",
@@ -5411,10 +5554,24 @@ addresses: router({
           })
         )
         .mutation(async ({ input, ctx }) => {
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
+          const role = (user?.role || "").toUpperCase();
+          const branchId = resolveRetailBranchId(user);
+          const sale = db.retailSalesRepo.getSaleById(input.saleId);
+          if (!sale) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Credit sale not found." });
+          }
+          if (role !== "SUPER_ADMIN" && sale.branch_id !== branchId) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "Access denied: credit sale belongs to another branch.",
+            });
+          }
           return db.retailPayablesRepo.recordReceivablePayment({
             saleId: input.saleId,
             amount: input.amount,
             actor: ctx.user.name || "Retail Manager",
+            branchId: role === "SUPER_ADMIN" ? undefined : branchId,
           });
         }),
     }),
@@ -5445,9 +5602,8 @@ addresses: router({
             .optional()
         )
         .query(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
-          const role = (user?.role || "").toUpperCase();
-          const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input?.branchId : undefined);
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
+          const branchId = resolveRetailBranchId(user, input?.branchId);
           const monthYear = input?.monthYear || new Date().toISOString().slice(0, 7);
           return db.retailHrRepo.getOverview(branchId, monthYear);
         }),
@@ -5466,7 +5622,7 @@ addresses: router({
           })
         )
         .mutation(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const role = (user?.role || "").toUpperCase();
           const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input.branchId : undefined);
           return db.retailHrRepo.upsertEmployee({ ...input, branchId });
@@ -5475,7 +5631,7 @@ addresses: router({
       deleteEmployee: retailProcedure
         .input(z.object({ id: z.string(), branchId: z.string().optional() }))
         .mutation(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const role = (user?.role || "").toUpperCase();
           const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input.branchId : undefined);
           return { deleted: db.retailHrRepo.deleteEmployee(input.id, branchId) };
@@ -5495,7 +5651,7 @@ addresses: router({
           })
         )
         .mutation(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const role = (user?.role || "").toUpperCase();
           const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input.branchId : undefined);
           return db.retailHrRepo.recordPayroll({
@@ -5510,7 +5666,7 @@ addresses: router({
       list: retailProcedure
         .input(z.object({ branchId: z.string().optional() }).optional())
         .query(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const role = (user?.role || "").toUpperCase();
           const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input?.branchId : undefined);
           return db.retailPrintablesRepo.list(branchId);
@@ -5531,7 +5687,7 @@ addresses: router({
           })
         )
         .mutation(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const role = (user?.role || "").toUpperCase();
           const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input.branchId : undefined);
           return db.retailPrintablesRepo.create({
@@ -5544,7 +5700,7 @@ addresses: router({
       toggleLock: retailProcedure
         .input(z.object({ id: z.string(), branchId: z.string().optional(), isLocked: z.boolean() }))
         .mutation(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const role = (user?.role || "").toUpperCase();
           const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input.branchId : undefined);
           return db.retailPrintablesRepo.toggleLock(input.id, branchId, input.isLocked);
@@ -5553,7 +5709,7 @@ addresses: router({
       delete: retailProcedure
         .input(z.object({ id: z.string(), branchId: z.string().optional() }))
         .mutation(async ({ input, ctx }) => {
-          const user = db.usersRepo.getById(String(ctx.user.id));
+          const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
           const role = (user?.role || "").toUpperCase();
           const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input.branchId : undefined);
           try {
@@ -5567,9 +5723,8 @@ addresses: router({
     incomeSplit: retailProcedure
       .input(z.object({ branchId: z.string().optional() }).optional())
       .query(async ({ input, ctx }) => {
-        const user = db.usersRepo.getById(String(ctx.user.id));
-        const role = (user?.role || "").toUpperCase();
-        const branchId = resolveRetailBranchId(user, role === "SUPER_ADMIN" ? input?.branchId : undefined);
+        const user = db.usersRepo.getById(String(ctx.user.id)) || ctx.user;
+        const branchId = resolveRetailBranchId(user, input?.branchId);
         const branch = db.retailBranchesRepo.getById(branchId);
 
         const rawDb = db.getDatabase();

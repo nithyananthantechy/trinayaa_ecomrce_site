@@ -11,6 +11,7 @@ import { createServer } from "http";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { publicPlatformScript } from "./publicConfig";
+import { validateProductionEnv } from "./env";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
@@ -76,6 +77,7 @@ function timingSafeStringEqual(a: string, b: string): boolean {
 }
 
 async function startServer() {
+  validateProductionEnv();
   initTelegramNotifications();
   startTelegramPolling();
   const app = express();
@@ -100,7 +102,14 @@ async function startServer() {
   });
 
   // Configure bounded body parser globally (2MB) — dedicated 15MB parser used only for /api/upload
-  app.use(express.json({ limit: "2mb" }));
+  app.use(
+    express.json({
+      limit: "2mb",
+      verify: (req: any, _res, buf) => {
+        req.rawBody = buf;
+      },
+    })
+  );
   app.use(express.urlencoded({ limit: "2mb", extended: true }));
 
   // Serve static uploads with strict non-executable headers and caching
@@ -242,8 +251,11 @@ async function startServer() {
         if (!hasSecret || !signature) {
           return res.status(400).json({ error: "Missing webhook signature or secret configuration" });
         }
-        const bodyContent = (req as any).rawBody || JSON.stringify(req.body);
-        const expected = crypto.createHmac("sha256", secret).update(bodyContent).digest("hex");
+        const rawBody = (req as any).rawBody;
+        if (!rawBody || !Buffer.isBuffer(rawBody)) {
+          return res.status(400).json({ error: "Missing raw request body for webhook verification" });
+        }
+        const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
         if (!timingSafeStringEqual(signature, expected)) {
           return res.status(400).json({ error: "Invalid webhook signature" });
         }
@@ -259,12 +271,18 @@ async function startServer() {
       }
 
       const dbInstance = db.getDatabase();
-      const order = dbInstance.prepare("SELECT id, paymentStatus, orderStatus FROM orders WHERE razorpayOrderId = ?").get(razorpayOrderId) as any;
+      const order = dbInstance.prepare("SELECT id, total, paymentStatus, orderStatus FROM orders WHERE razorpayOrderId = ?").get(razorpayOrderId) as any;
       if (!order) {
         return res.json({ status: "ignored", reason: "Order not found" });
       }
 
       if (event === "order.paid" || event === "payment.captured") {
+        if (typeof paymentEntity?.amount === "number") {
+          const expectedPaise = Math.round(Number(order.total || 0) * 100);
+          if (paymentEntity.amount !== expectedPaise) {
+            return res.status(400).json({ error: "Webhook payment amount mismatch" });
+          }
+        }
         // Idempotent: confirm payment & deduct stock
         db.ordersRepo.confirmPayment(order.id, {
           gatewayPaymentId: razorpayPaymentId,

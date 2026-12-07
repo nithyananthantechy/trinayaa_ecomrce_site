@@ -31,6 +31,7 @@ function createMockContext(user: any = null) {
 describe("TRINAYAA Phase 3 — Customer Auth, Product APIs & Persistent Cart Tests", () => {
   const ts = Date.now();
   const testEmail = `phase3_user_${ts}@example.com`;
+  const testPhone = `+919${String(ts).slice(-9)}`;
   const testPassword = "ValidPassword123!";
   let customerId: string = "";
   let guestToken: string = `gst_phase3_test_${ts}`;
@@ -43,7 +44,7 @@ describe("TRINAYAA Phase 3 — Customer Auth, Product APIs & Persistent Cart Tes
     const res = await caller.auth.register({
       name: "Meenakshi Sundaram",
       email: testEmail,
-      phone: "+919876543210",
+      phone: testPhone,
       password: testPassword,
       confirmPassword: testPassword,
     });
@@ -131,7 +132,7 @@ describe("TRINAYAA Phase 3 — Customer Auth, Product APIs & Persistent Cart Tes
         email: testEmail,
         password: "IncorrectPassword123!",
       })
-    ).rejects.toThrow(/Invalid email or password/i);
+    ).rejects.toThrow(/Invalid email.*password/i);
   });
 
   // 7. Logout
@@ -267,7 +268,10 @@ describe("TRINAYAA Phase 3 — Customer Auth, Product APIs & Persistent Cart Tes
     expect(addRes.items.length).toBe(1);
     expect(addRes.items[0].productId).toBe(product.id);
     expect(addRes.items[0].quantity).toBe(2);
-    expect(addRes.items[0].unitPrice).toBe(product.price);
+    const expectedSize = product.sizes?.find(
+      (s: any) => s.label.replace(/\s+/g, "").toLowerCase() === "100g"
+    );
+    expect(addRes.items[0].unitPrice).toBe(expectedSize ? expectedSize.price : product.price);
   });
 
   // 18. Update cart quantity

@@ -27,7 +27,9 @@ function createMockContext(user: any = null) {
 }
 
 describe("TRINAYAA E-Commerce Functional & Acceptance Tests", () => {
-  const testEmail = `testuser_${Date.now()}@example.com`;
+  const ts = Date.now();
+  const testEmail = `testuser_${ts}@example.com`;
+  const testPhone = `+919${String(ts + 7).slice(-9)}`;
   const testPassword = "SecurePassword123!";
   let registeredUserId: string = "";
 
@@ -40,7 +42,7 @@ describe("TRINAYAA E-Commerce Functional & Acceptance Tests", () => {
       email: testEmail,
       password: testPassword,
       name: "Lakshmi Narayanan",
-      phone: "+919876543210",
+      phone: testPhone,
     });
 
     expect(result.user).toBeDefined();
@@ -70,7 +72,7 @@ describe("TRINAYAA E-Commerce Functional & Acceptance Tests", () => {
     // Invalid password should fail
     await expect(
       caller.auth.login({ email: testEmail, password: "WrongPassword!" })
-    ).rejects.toThrow("Invalid email or password");
+    ).rejects.toThrow(/Invalid email.*password/i);
   });
 
   // 3. Guest browsing
@@ -130,9 +132,23 @@ describe("TRINAYAA E-Commerce Functional & Acceptance Tests", () => {
 
   // 6 & 7. Product creation and editing
   let createdProductId = "";
-  it("6 & 7. Product creation and editing works dynamically in admin panel", async () => {
-    const adminUser = { id: "usr_admin", role: "ADMIN", name: "Admin" };
-    const { ctx } = createMockContext(adminUser);
+  it("6 & 7. Product creation and editing works dynamically in admin panel (SUPER_ADMIN allowed, ADMIN read-only)", async () => {
+    const memberAdmin = { id: "usr_admin", role: "ADMIN", name: "Admin" };
+    const memberCaller = appRouter.createCaller(createMockContext(memberAdmin).ctx);
+    await expect(
+      memberCaller.admin.products.create({
+        sku: "TRN-DENY-" + Date.now(),
+        nameEn: "Denied",
+        nameTa: "Denied",
+        sellingPrice: 100,
+        mrp: 120,
+        stock: 10,
+        status: "Published",
+      })
+    ).rejects.toThrow(/super admin/i);
+
+    const superAdminUser = { id: "usr_super_admin", role: "SUPER_ADMIN", name: "Super Admin" };
+    const { ctx } = createMockContext(superAdminUser);
     const caller = appRouter.createCaller(ctx);
 
     const newSku = "TRN-TEST-" + Date.now();
@@ -173,7 +189,7 @@ describe("TRINAYAA E-Commerce Functional & Acceptance Tests", () => {
 
   // 10. Catalogue bulk import
   it("10. Catalogue bulk import imports rows and reports errors for invalid rows", async () => {
-    const adminUser = { id: "usr_admin", role: "ADMIN", name: "Admin" };
+    const adminUser = { id: "usr_super_admin", role: "SUPER_ADMIN", name: "Super Admin" };
     const { ctx } = createMockContext(adminUser);
     const caller = appRouter.createCaller(ctx);
 
@@ -191,7 +207,7 @@ describe("TRINAYAA E-Commerce Functional & Acceptance Tests", () => {
 
   // 11 & 12. Product pricing and inventory updates
   it("11 & 12. Admin can update price and inventory in real-time", async () => {
-    const adminUser = { id: "usr_admin", role: "ADMIN", name: "Admin" };
+    const adminUser = { id: "usr_super_admin", role: "SUPER_ADMIN", name: "Super Admin" };
     const { ctx } = createMockContext(adminUser);
     const caller = appRouter.createCaller(ctx);
 
@@ -231,7 +247,7 @@ describe("TRINAYAA E-Commerce Functional & Acceptance Tests", () => {
     expect(belowMinResult.valid).toBe(false);
 
     // Expired campaign test
-    const adminUser = { id: "usr_admin", role: "ADMIN", name: "Admin" };
+    const adminUser = { id: "usr_super_admin", role: "SUPER_ADMIN", name: "Super Admin" };
     const adminCaller = appRouter.createCaller(createMockContext(adminUser).ctx);
     const expiredCode = "EXPIRED_" + Date.now();
     await adminCaller.admin.campaigns.create({

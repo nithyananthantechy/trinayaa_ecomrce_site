@@ -8,6 +8,7 @@ import {
   SUBSCRIPTION_FREQUENCY_OPTIONS,
 } from "@/lib/cartSubscriptions";
 import { resolveProductImage, getCategoryPlaceholder } from "../lib/productImage";
+import { runRazorpayCheckoutFlow } from "@/lib/razorpayCheckout";
 import {
   ArrowRight,
   Award,
@@ -956,6 +957,7 @@ function CheckoutModal({
   const createOrderMutation = trpc.orders.create.useMutation();
   const razorpayOrderMutation = trpc.payments.createRazorpayOrder.useMutation();
   const verifySignatureMutation = trpc.payments.verifySignature.useMutation();
+  const recordFailureMutation = trpc.payments.recordFailure.useMutation();
 
   const discountAmount = appliedCoupon ? appliedCoupon.discountAmount : 0;
   const shippingFee = subtotal >= 799 ? 0 : 60;
@@ -1077,20 +1079,24 @@ function CheckoutModal({
       });
 
       // 2. If online payment (Razorpay / UPI / Card)
+      let confirmedOrder = order;
       if (payment !== "cod") {
         const rzpOrder = await razorpayOrderMutation.mutateAsync({ orderId: order.id });
 
-        // Simulate Razorpay checkout verification for test / preview mode
-        const testPaymentId = "pay_test_" + Date.now();
-        await verifySignatureMutation.mutateAsync({
-          orderId: order.id,
-          razorpayOrderId: rzpOrder.razorpayOrderId,
-          razorpayPaymentId: testPaymentId,
-          razorpaySignature: "simulated_valid_test_signature",
+        confirmedOrder = await runRazorpayCheckoutFlow({
+          order,
+          rzpOrder,
+          customer: {
+            name: isSameAddress ? name : (billingName || name),
+            email: isSameAddress ? email : (billingEmail || email),
+            phone: isSameAddress ? cleanPhone : cleanBillingPhone,
+          },
+          verifyPayment: (payload) => verifySignatureMutation.mutateAsync(payload),
+          recordFailure: (payload) => recordFailureMutation.mutateAsync(payload),
         });
       }
 
-      setCompletedOrder(order);
+      setCompletedOrder(confirmedOrder);
       setSubmitted(true);
       toast.success("Order confirmed successfully!", {
         description: `Order ID: ${order.orderNumber}`,

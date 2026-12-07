@@ -28,11 +28,11 @@ describe("TRINAYAA Phase 6 — Low-Stock Telegram Alerts & Printable Shipping Sl
       password: "AdminPassword123!",
       name: "Admin Inventory Lead",
       phone: "9876500002",
-      role: "ADMIN",
+      role: "SUPER_ADMIN",
     });
 
     adminCaller = appRouter.createCaller({
-      user: { id: adminUser.id, email: adminUser.email, name: adminUser.name, role: "ADMIN" } as any,
+      user: { id: adminUser.id, email: adminUser.email, name: adminUser.name, role: "SUPER_ADMIN" } as any,
       session: { openId: adminUser.id } as any,
       req: { socket: { remoteAddress: "127.0.0.1" } } as any,
       res: { cookie: () => {}, clearCookie: () => {} } as any,

@@ -10,6 +10,16 @@ import { OFFICIAL_BRAND_INFO } from "../shared/brandInfo";
 import { getRetailTheme, pickNextRetailThemeKey } from "../shared/retailThemes";
 
 // Path to SQLite database
+const rawDbSchemeCheck = (process.env.DATABASE_URL || "").trim().toLowerCase();
+if (
+  rawDbSchemeCheck.startsWith("mysql://") ||
+  rawDbSchemeCheck.startsWith("postgres://") ||
+  rawDbSchemeCheck.startsWith("postgresql://")
+) {
+  throw new Error(
+    "Database Configuration Error: Runtime uses SQLite (node:sqlite). Incompatible DATABASE_URL scheme provided."
+  );
+}
 const rawDbUrl = (process.env.DATABASE_URL || "").replace(/^(sqlite:|file:)/, "");
 const DB_PATH = rawDbUrl || process.env.DATABASE_PATH || path.resolve(process.cwd(), "data", "trinayaa.db");
 
@@ -2918,9 +2928,12 @@ export const ordersRepo = {
     const order = this.getById(orderId);
     if (!order) throw new Error(`Order ${orderId} not found`);
 
-    // Idempotent: If order is ALREADY Confirmed and paymentStatus is PAID, do not deduct inventory again!
-    if (order.paymentStatus === "PAID" && (order.orderStatus === "Confirmed" || order.orderStatus === "Processing")) {
+    // Idempotent: If order is ALREADY PAID, do not deduct inventory or revert orderStatus!
+    if (order.paymentStatus === "PAID") {
       return order;
+    }
+    if (order.orderStatus === "Cancelled" || order.orderStatus === "Refunded") {
+      throw new Error(`Cannot confirm payment for ${order.orderStatus.toLowerCase()} order ${orderId}`);
     }
 
     const now = new Date().toISOString();
@@ -3005,6 +3018,9 @@ export const ordersRepo = {
     const db = getDatabase();
     const order = this.getById(orderId);
     if (!order) throw new Error(`Order ${orderId} not found`);
+    if (order.paymentStatus === "PAID") {
+      return order;
+    }
 
     const now = new Date().toISOString();
     const reason = errorDetails?.reason || "Payment transaction failed or cancelled by user";
@@ -3948,7 +3964,7 @@ export const campaignsRepo = {
 
   create(data: any) {
     const db = getDatabase();
-    const id = "camp_" + Date.now();
+    const id = "camp_" + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
     const now = new Date().toISOString();
 
     db.prepare(`
@@ -4946,11 +4962,19 @@ export const authOtpsRepo = {
     return this.getById(id);
   },
 
-  markVerified(id: string) {
+  markVerified(id: string): boolean {
     const db = getDatabase();
     const nowIso = new Date().toISOString();
-    db.prepare("UPDATE auth_otps SET verified_at = ? WHERE id = ?").run(nowIso, id);
-    return this.getById(id);
+    const result = db
+      .prepare("UPDATE auth_otps SET verified_at = ? WHERE id = ? AND verified_at IS NULL")
+      .run(nowIso, id);
+    return Number(result.changes || 0) === 1;
+  },
+
+  invalidate(id: string) {
+    const db = getDatabase();
+    const nowIso = new Date().toISOString();
+    db.prepare("UPDATE auth_otps SET expires_at = ? WHERE id = ? AND verified_at IS NULL").run(nowIso, id);
   },
 
   getLastRequestTime(phone: string, purpose = "LOGIN") {
@@ -6965,7 +6989,7 @@ export const retailSalesRepo = {
       creditDueDate?: string;
       notes?: string;
     },
-    items: Array<{ productId: string; sku?: string; packSize: string; unitPrice: number; quantity: number }>
+    items: Array<{ productId: string; sku?: string; packSize: string; unitPrice?: number; quantity: number }>
   ) {
     if (!items || items.length === 0) {
       throw new Error("Cannot process a sale with an empty cart");
@@ -6980,30 +7004,45 @@ export const retailSalesRepo = {
       let subtotal = 0;
       const verifiedItems: any[] = [];
 
-      // 1. Validate stock availability for all items
+      // 1. Validate stock availability & authoritative pricing for all items
       for (const item of items) {
-        if (!item.quantity || item.quantity <= 0) {
-          throw new Error("Quantity must be greater than zero");
+        if (!item.quantity || !Number.isInteger(item.quantity) || item.quantity <= 0) {
+          throw new Error("Quantity must be a positive integer");
         }
         const prod = db.prepare("SELECT * FROM products WHERE id = ?").get(item.productId) as any;
         if (!prod) throw new Error(`Product not found (ID: ${item.productId})`);
 
-        const sku = item.sku || prod.sku;
+        const sku = prod.sku;
         const stockRow = db.prepare("SELECT * FROM retail_branch_stock WHERE branch_id = ? AND product_id = ?").get(saleData.branchId, item.productId) as any;
         const availableStock = stockRow ? stockRow.stock_quantity : 0;
 
-        if (availableStock < item.quantity) {
+        if (!stockRow || availableStock < item.quantity) {
           throw new Error(`Insufficient branch stock for "${prod.nameEn}". Requested: ${item.quantity}, Available: ${availableStock}`);
         }
 
-        const totalPrice = item.unitPrice * item.quantity;
+        // Resolve authoritative unit price from product_variants (if packSize matches) or products.sellingPrice
+        const normalizedPack = (item.packSize || "").trim();
+        let matchedVariant: any = null;
+        if (normalizedPack && normalizedPack.toLowerCase() !== "standard") {
+          matchedVariant = db
+            .prepare(
+              "SELECT price FROM product_variants WHERE productId = ? AND LOWER(REPLACE(packSize, ' ', '')) = LOWER(REPLACE(?, ' ', '')) LIMIT 1"
+            )
+            .get(item.productId, normalizedPack) as any;
+        }
+        const authoritativeUnitPrice = Number(matchedVariant?.price ?? prod.sellingPrice);
+        if (!Number.isFinite(authoritativeUnitPrice) || authoritativeUnitPrice <= 0) {
+          throw new Error(`Invalid authoritative price for "${prod.nameEn}"`);
+        }
+
+        const totalPrice = authoritativeUnitPrice * item.quantity;
         subtotal += totalPrice;
         verifiedItems.push({
           productId: prod.id,
           productName: prod.nameEn,
           sku,
-          packSize: item.packSize || "Standard",
-          unitPrice: item.unitPrice,
+          packSize: normalizedPack || "Standard",
+          unitPrice: authoritativeUnitPrice,
           quantity: item.quantity,
           totalPrice,
           availableStock,
@@ -10298,13 +10337,16 @@ export const retailPayablesRepo = {
     if (data.id) {
       const existing = db.prepare("SELECT * FROM retail_payables WHERE id = ?").get(data.id) as any;
       if (!existing) throw new Error("Payable bill not found");
+      if (existing.branch_id !== branch.id) {
+        throw new Error("Access denied: payable belongs to another branch");
+      }
       const nextPaid = Number(existing.paid_amount || 0);
       const nextTotal = Math.max(0, Number(data.totalAmount));
       const nextStatus = nextPaid >= nextTotal ? "PAID" : nextPaid > 0 ? "PARTIAL" : "PENDING";
-      db.prepare(`
+      const updateRes = db.prepare(`
         UPDATE retail_payables
         SET vendor_name = ?, bill_number = ?, category = ?, total_amount = ?, due_date = ?, status = ?, notes = ?, updated_by = ?, updated_at = ?
-        WHERE id = ?
+        WHERE id = ? AND branch_id = ?
       `).run(
         data.vendorName.trim(),
         data.billNumber?.trim() || null,
@@ -10315,9 +10357,15 @@ export const retailPayablesRepo = {
         data.notes?.trim() || null,
         data.actor,
         now,
-        data.id
+        data.id,
+        branch.id
       );
-      return formatPayable(db.prepare("SELECT * FROM retail_payables WHERE id = ?").get(data.id));
+      if (Number(updateRes.changes || 0) !== 1) {
+        throw new Error("Access denied: payable belongs to another branch");
+      }
+      return formatPayable(
+        db.prepare("SELECT * FROM retail_payables WHERE id = ? AND branch_id = ?").get(data.id, branch.id)
+      );
     }
 
     const id = "rpay_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
@@ -10377,10 +10425,13 @@ export const retailPayablesRepo = {
     return formatPayable(db.prepare("SELECT * FROM retail_payables WHERE id = ?").get(data.id));
   },
 
-  recordReceivablePayment(data: { saleId: string; amount: number; actor: string }) {
+  recordReceivablePayment(data: { saleId: string; amount: number; actor: string; branchId?: string }) {
     const db = getDatabase();
     const sale = db.prepare("SELECT * FROM retail_sales WHERE id = ?").get(data.saleId) as any;
     if (!sale) throw new Error("Credit sale not found");
+    if (data.branchId && sale.branch_id !== data.branchId) {
+      throw new Error("Access denied: credit sale belongs to another branch");
+    }
     const total = Number(sale.total || 0);
     const prevPaid = Number(sale.credit_paid_amount || 0);
     const nextPaid = Math.min(total, prevPaid + Math.max(0, Number(data.amount)));
@@ -10388,11 +10439,22 @@ export const retailPayablesRepo = {
     const nextPaymentStatus = nextPaid >= total ? "PAID" : "PENDING";
     const now = new Date().toISOString();
 
-    db.prepare(`
-      UPDATE retail_sales
-      SET credit_paid_amount = ?, credit_status = ?, payment_status = ?, updated_at = ?
-      WHERE id = ?
-    `).run(nextPaid, nextCreditStatus, nextPaymentStatus, now, data.saleId);
+    if (data.branchId) {
+      const res = db.prepare(`
+        UPDATE retail_sales
+        SET credit_paid_amount = ?, credit_status = ?, payment_status = ?, updated_at = ?
+        WHERE id = ? AND branch_id = ?
+      `).run(nextPaid, nextCreditStatus, nextPaymentStatus, now, data.saleId, data.branchId);
+      if (Number(res.changes || 0) !== 1) {
+        throw new Error("Access denied: credit sale belongs to another branch");
+      }
+    } else {
+      db.prepare(`
+        UPDATE retail_sales
+        SET credit_paid_amount = ?, credit_status = ?, payment_status = ?, updated_at = ?
+        WHERE id = ?
+      `).run(nextPaid, nextCreditStatus, nextPaymentStatus, now, data.saleId);
+    }
 
     auditLogsRepo.log(
       data.actor,

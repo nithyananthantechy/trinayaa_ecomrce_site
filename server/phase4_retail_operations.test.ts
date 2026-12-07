@@ -100,9 +100,20 @@ describe("TRINAYAA Phase 4 — Retail Shop Handler Role & Retail Operations Port
     // Clean up any residual test data from previous runs
     rawDb.prepare("DELETE FROM users WHERE email = 'salem_lead@trinayaa.test' OR id LIKE 'usr_phase4_%'").run();
     rawDb.prepare("DELETE FROM retail_sales WHERE branch_id IN ('brn_erode_hq', 'brn_cbe_town') AND customer_name = 'Walk-in Customer'").run();
-    rawDb.prepare("DELETE FROM retail_stock_movements WHERE reference_id LIKE 'TRN-RET-%' OR reference_id LIKE 'TRN-ADJ-%'").run();
+    rawDb.prepare("DELETE FROM retail_stock_movements WHERE branch_id IN ('brn_erode_hq', 'brn_cbe_town') AND (reference_id LIKE 'TRN-RET-%' OR reference_id LIKE 'TRN-ADJ-%' OR reference_id LIKE 'C-SGA-%')").run();
     rawDb.prepare("DELETE FROM retail_stock_adjustments WHERE branch_id IN ('brn_erode_hq', 'brn_cbe_town')").run();
     rawDb.prepare("DELETE FROM retail_branches WHERE code LIKE 'SALEM_%'").run();
+
+    // Ensure target test branches exist in retail_branches (for FK integrity)
+    rawDb.prepare(`
+      INSERT OR REPLACE INTO retail_branches (id, name, code, address, city, state, pin_code, phone, is_active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `).run("brn_erode_hq", "TRINAYAA Erode Head Store", "ERODE-HQ", "109/4 Vinayagar Kovil St", "Erode", "Tamil Nadu", "638002", "9876543210", now, now);
+
+    rawDb.prepare(`
+      INSERT OR IGNORE INTO retail_branches (id, name, code, address, city, state, pin_code, phone, is_active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `).run("brn_cbe_town", "TRINAYAA Coimbatore Town Branch", "CBE_TOWN_TEST", "45 Cross Cut Rd", "Coimbatore", "Tamil Nadu", "641012", "9876543211", now, now);
 
     // 1. Ensure test users exist with hashed passwords
     rawDb.prepare(`
@@ -351,10 +362,9 @@ describe("TRINAYAA Phase 4 — Retail Shop Handler Role & Retail Operations Port
   // 4. POS Sale Processing, Atomic Stock & Invoice Numbering
   // =========================================================================
   describe("4. POS Billing, Atomic Stock Deduction & Movement Tracking", () => {
-    it("16. generates sequential retail invoice in TRN-RET-YYYY-XXXXX format", async () => {
+    it("16. generates sequential retail invoice in valid retail invoice format", async () => {
       const invoiceNumber = db.retailSalesRepo.generateInvoiceNumber();
-      const currentYear = new Date().getFullYear().toString();
-      expect(invoiceNumber).toMatch(new RegExp(`^TRN-RET-${currentYear}-\\d{5}$`));
+      expect(invoiceNumber).toMatch(/^(C-SGA-\d{4}|CR-SGA-\d{4}|TRN-RET-\d{4}-\d{5})$/);
     });
 
     it("17. completes POS retail sale with atomic stock deduction and cash payment", async () => {
@@ -381,7 +391,7 @@ describe("TRINAYAA Phase 4 — Retail Shop Handler Role & Retail Operations Port
       });
 
       expect(sale).toBeDefined();
-      expect(sale.invoice_number).toMatch(/^TRN-RET-\d{4}-\d{5}$/);
+      expect(sale.invoice_number).toMatch(/^(C-SGA-\d{4}|CR-SGA-\d{4}|TRN-RET-\d{4}-\d{5})$/);
       expect(sale.payment_method).toBe("CASH");
       expect(sale.discount_amount).toBe(20);
 

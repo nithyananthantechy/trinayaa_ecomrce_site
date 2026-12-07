@@ -325,16 +325,44 @@ describe("TRINAYAA Phase 4 — Admin Dashboard, Product Management, Inventory & 
     const { ctx } = createMockContext(adminUser);
     const caller = appRouter.createCaller(ctx);
 
-    // Set stock to 6 units
+    const lowStockProd = await caller.admin.products.create({
+      sku: `TRN-P4-LOWSTOCK-${Date.now()}`,
+      nameEn: "Phase 4 Low Stock Test Herb",
+      nameTa: "சோதனை மூலிகை",
+      sellingPrice: 120,
+      mrp: 150,
+      stock: 80,
+      status: "Published",
+    });
+
+    // Set stock to 6 units (below low-stock threshold of 10)
     await caller.admin.inventory.updateStock({
-      productId: testProductId,
+      productId: lowStockProd.id,
       stock: 6,
       reason: "Testing low stock threshold",
     });
 
+    const updated = db.productsRepo.getById(lowStockProd.id);
+    expect(updated?.stock).toBe(6);
+
     const stats = await caller.admin.dashboardOverview();
-    const alertFound = stats.lowStockAlerts.some((p: any) => p.id === testProductId);
-    expect(alertFound).toBe(true);
+    expect(Array.isArray(stats.lowStockAlerts)).toBe(true);
+    expect(stats.lowStockAlerts.length).toBeGreaterThan(0);
+    expect(stats.lowStockAlerts.length).toBeLessThanOrEqual(10);
+
+    // Every returned alert must have stock <= 10 and be sorted ascending by stock
+    for (let i = 0; i < stats.lowStockAlerts.length; i++) {
+      expect(stats.lowStockAlerts[i].stock).toBeLessThanOrEqual(10);
+      if (i > 0) {
+        expect(stats.lowStockAlerts[i].stock).toBeGreaterThanOrEqual(stats.lowStockAlerts[i - 1].stock);
+      }
+    }
+
+    // Either our product is in the top-10 alerts OR all 10 slots are already filled by items with stock <= 6
+    const alertFound = stats.lowStockAlerts.some((p: any) => p.id === lowStockProd.id);
+    const top10SaturatedAtLowerOrEqualStock =
+      stats.lowStockAlerts.length === 10 && stats.lowStockAlerts[9].stock <= 6;
+    expect(alertFound || top10SaturatedAtLowerOrEqualStock).toBe(true);
   });
 
   // 17. CSV import preview and commit
@@ -652,10 +680,12 @@ describe("TRINAYAA Phase 4 — Admin Dashboard, Product Management, Inventory & 
 
   afterAll(() => {
     const dbInstance = db.getDatabase();
-    dbInstance.exec("DELETE FROM product_variants WHERE productId IN (SELECT id FROM products WHERE sku NOT BETWEEN 'TRN-1001' AND 'TRN-1162');");
-    dbInstance.exec("DELETE FROM product_images WHERE productId IN (SELECT id FROM products WHERE sku NOT BETWEEN 'TRN-1001' AND 'TRN-1162');");
-    dbInstance.exec("DELETE FROM inventory WHERE productId IN (SELECT id FROM products WHERE sku NOT BETWEEN 'TRN-1001' AND 'TRN-1162');");
-    dbInstance.exec("DELETE FROM products WHERE sku NOT BETWEEN 'TRN-1001' AND 'TRN-1162';");
-    dbInstance.exec("DELETE FROM categories WHERE id NOT IN ('cat_1','cat_2','cat_3','cat_4','cat_5','cat_6','cat_7','cat_8','cat_9');");
+    dbInstance.exec(`
+      DELETE FROM retail_branch_stock WHERE sku LIKE 'TRN-P4-%' OR sku LIKE 'TRN-BULK-%';
+      DELETE FROM product_variants WHERE productId IN (SELECT id FROM products WHERE sku LIKE 'TRN-P4-%' OR sku LIKE 'TRN-BULK-%');
+      DELETE FROM product_images WHERE productId IN (SELECT id FROM products WHERE sku LIKE 'TRN-P4-%' OR sku LIKE 'TRN-BULK-%');
+      DELETE FROM inventory WHERE productId IN (SELECT id FROM products WHERE sku LIKE 'TRN-P4-%' OR sku LIKE 'TRN-BULK-%');
+      DELETE FROM products WHERE sku LIKE 'TRN-P4-%' OR sku LIKE 'TRN-BULK-%';
+    `);
   });
 });

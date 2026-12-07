@@ -82,12 +82,16 @@ describe("TRINAYAA Phase 5 — Order Fulfilment Documents & Printing System Suit
     const dbInstance = db.getDatabase();
 
     // 0. Ensure test users exist in database to satisfy foreign keys
+    const erodeBranch = db.retailBranchesRepo.getByCode("ERODE_HQ") || db.retailBranchesRepo.getAll()[0];
+    if (erodeBranch) {
+      retailShopHandler.branchId = erodeBranch.id;
+    }
     const nowIso = new Date().toISOString();
     for (const u of [superAdminUser, storeAdminUser, retailShopHandler, customerUserA, customerUserB]) {
       dbInstance.prepare(`
-        INSERT OR REPLACE INTO users (id, email, passwordHash, name, phone, role, status, createdAt, updatedAt)
-        VALUES (?, ?, 'dummy_hash_123', ?, ?, ?, 'ACTIVE', ?, ?)
-      `).run(u.id, u.email, u.name, u.phone, u.role, nowIso, nowIso);
+        INSERT OR REPLACE INTO users (id, email, passwordHash, name, phone, role, branchId, status, createdAt, updatedAt)
+        VALUES (?, ?, 'dummy_hash_123', ?, ?, ?, ?, 'ACTIVE', ?, ?)
+      `).run(u.id, u.email, u.name, u.phone, u.role, (u as any).branchId || null, nowIso, nowIso);
     }
 
     callerPublic = appRouter.createCaller(createMockContext(null).ctx);
@@ -226,7 +230,7 @@ describe("TRINAYAA Phase 5 — Order Fulfilment Documents & Printing System Suit
     expect(slip.items[0].quantity).toBe(2);
     expect(slip.total).toBe(400);
     expect(slip.totalInWords).toBe("Rupees Four Hundred Only");
-    expect(slip.dispatchHq).toContain("Erode Fulfillment Centre");
+    expect(slip.dispatchHq).toContain("Erode, Tamil Nadu - 638002");
   });
 
   // -------------------------------------------------------------
@@ -240,7 +244,7 @@ describe("TRINAYAA Phase 5 — Order Fulfilment Documents & Printing System Suit
     expect(invoice.invoiceNumber).toMatch(/^TRN-INV-\d{4}-\d{5}$/);
     expect(invoice.documentType).toBe("CUSTOMER_INVOICE");
     expect(invoice.sellerDetails.companyName).toBe("TRINAYAA ENTERPRISES");
-    expect(invoice.sellerDetails.gstin).toBe("33AABCT9988F1Z2");
+    expect(invoice.sellerDetails.gstin).toBe("33ETIPP8493K1ZU");
     expect(invoice.sellerDetails.fssaiNumber).toBe("12423008000451");
     expect(invoice.buyerDetails.customerName).toBe("Kavitha Raman");
     expect(invoice.buyerDetails.placeOfSupply).toContain("Tamil Nadu (33)");
