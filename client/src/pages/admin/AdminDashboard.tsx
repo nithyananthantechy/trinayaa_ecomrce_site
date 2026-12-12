@@ -52,7 +52,9 @@ import {
   LifeBuoy,
   Star,
   Store,
-  Wallet
+  Wallet,
+  Power,
+  Globe
 } from "lucide-react";
 import EnquiriesTab from "./EnquiriesTab";
 import RewardsTab from "./RewardsTab";
@@ -373,6 +375,24 @@ export default function AdminDashboard() {
   // Queries
   const { data: stats, refetch: refetchStats } = trpc.admin.dashboardOverview.useQuery(undefined, {
     enabled: Boolean(currentUser && (currentUser.role === "ADMIN" || currentUser.role === "SUPER_ADMIN")),
+  });
+
+  const { data: storefrontStatus, refetch: refetchStorefrontStatus } =
+    trpc.content.getStorefrontStatus.useQuery();
+  const storefrontEnabled = storefrontStatus?.enabled !== false;
+
+  const setStorefrontStatusMutation = trpc.admin.content.setStorefrontStatus.useMutation({
+    onSuccess: (res) => {
+      refetchStorefrontStatus();
+      toast.success(
+        res.enabled
+          ? "Customer Storefront is now LIVE!"
+          : "Customer Storefront is now DISABLED (Maintenance Mode)."
+      );
+    },
+    onError: (err) => {
+      toast.error(err.message || "Failed to update storefront status");
+    },
   });
 
   const [productSearch, setProductSearch] = useState("");
@@ -1397,6 +1417,48 @@ export default function AdminDashboard() {
             >
               <RefreshCw size={15} />
             </button>
+            <button
+              type="button"
+              disabled={
+                setStorefrontStatusMutation.isPending ||
+                (currentUser?.role || "").toUpperCase() !== "SUPER_ADMIN"
+              }
+              onClick={() => {
+                if (storefrontEnabled) {
+                  if (
+                    window.confirm(
+                      "Disable the public Customer Storefront? Customers will see a Maintenance Mode notice while Admin Console and Retail POS continue working."
+                    )
+                  ) {
+                    setStorefrontStatusMutation.mutate({ enabled: false });
+                  }
+                } else {
+                  setStorefrontStatusMutation.mutate({ enabled: true });
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 font-bold text-xs py-2 px-3 rounded-xl border shadow-2xs transition-all cursor-pointer disabled:opacity-60 ${
+                storefrontEnabled
+                  ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200"
+                  : "bg-red-50 hover:bg-red-100 text-red-700 border-red-200"
+              }`}
+              title={
+                storefrontEnabled
+                  ? "Storefront is LIVE — click to disable public storefront"
+                  : "Storefront is OFFLINE — click to enable public storefront"
+              }
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  storefrontEnabled ? "bg-emerald-500 animate-pulse" : "bg-red-500"
+                }`}
+              />
+              <span className="hidden lg:inline">
+                {storefrontEnabled ? "Storefront: LIVE" : "Storefront: OFFLINE"}
+              </span>
+              <span className="lg:hidden">{storefrontEnabled ? "LIVE" : "OFFLINE"}</span>
+              <Power size={13} />
+            </button>
+
             <a
               href="/"
               target="_blank"
@@ -1413,6 +1475,27 @@ export default function AdminDashboard() {
 
         {/* Tab Content */}
         <main className="p-6">
+          {!storefrontEnabled && (
+            <div className="mb-4 px-4 py-3 rounded-xl border border-red-200 bg-red-50 text-red-900 text-xs font-semibold flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Globe size={16} className="text-red-600 shrink-0" />
+                <span>
+                  Customer Storefront is currently <strong>DISABLED (Maintenance Mode)</strong>. Customers cannot browse or order; Admin Console &amp; Retail POS remain active.
+                </span>
+              </div>
+              {(currentUser?.role || "").toUpperCase() === "SUPER_ADMIN" && (
+                <button
+                  type="button"
+                  disabled={setStorefrontStatusMutation.isPending}
+                  onClick={() => setStorefrontStatusMutation.mutate({ enabled: true })}
+                  className="px-3 py-1.5 rounded-lg bg-[#123D28] hover:bg-[#1F5638] text-white font-bold text-xs shrink-0 cursor-pointer"
+                >
+                  Enable Storefront (Go Live)
+                </button>
+              )}
+            </div>
+          )}
+
           {(currentUser?.role || "").toUpperCase() === "ADMIN" && (
             <div
               className={`mb-4 px-4 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${

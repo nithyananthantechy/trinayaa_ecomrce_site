@@ -1,7 +1,9 @@
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
-import { Route, Switch } from "wouter";
+import { Route, Switch, useLocation } from "wouter";
+import { trpc } from "./lib/trpc";
+import StorefrontMaintenance from "./components/StorefrontMaintenance";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
@@ -56,14 +58,38 @@ function Router() {
   );
 }
 
+function AppContent() {
+  const [location] = useLocation();
+  const isAdminOrRetailRoute =
+    location.startsWith("/admin") ||
+    location.startsWith("/retail") ||
+    location.startsWith("/pos") ||
+    location === "/404";
+
+  const { data: storefrontStatus } = trpc.content.getStorefrontStatus.useQuery(undefined, {
+    staleTime: 10000,
+    enabled: !isAdminOrRetailRoute,
+  });
+
+  if (!isAdminOrRetailRoute && storefrontStatus && storefrontStatus.enabled === false) {
+    return <StorefrontMaintenance message={storefrontStatus.message} />;
+  }
+
+  return (
+    <>
+      <Router />
+      {!isAdminOrRetailRoute && <CustomerAssistantBot />}
+    </>
+  );
+}
+
 function App() {
   return (
     <ErrorBoundary>
       <ThemeProvider defaultTheme="light">
         <TooltipProvider>
           <Toaster position="bottom-right" />
-          <Router />
-          <CustomerAssistantBot />
+          <AppContent />
         </TooltipProvider>
       </ThemeProvider>
     </ErrorBoundary>

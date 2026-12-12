@@ -2388,6 +2388,17 @@ addresses: router({
       return { topBanner: top, promoBanner: promo };
     }),
 
+    getStorefrontStatus: publicProcedure.query(async () => {
+      const enabledVal = db.siteContentRepo.get("storefront_enabled");
+      const message =
+        db.siteContentRepo.get("storefront_maintenance_message") ||
+        "We are currently updating our botanical store. We'll be back online shortly!";
+      return {
+        enabled: enabledVal !== "false",
+        message,
+      };
+    }),
+
     getPolicy: publicProcedure
       .input(z.object({ slug: z.string() }))
       .query(async ({ input }) => {
@@ -3847,6 +3858,31 @@ addresses: router({
         .input(z.object({ key: z.string(), value: z.string() }))
         .mutation(async ({ input }) => {
           return db.siteContentRepo.set(input.key, input.value);
+        }),
+
+      setStorefrontStatus: superAdminProcedure
+        .input(
+          z.object({
+            enabled: z.boolean(),
+            message: z.string().max(500).optional(),
+          })
+        )
+        .mutation(async ({ input, ctx }) => {
+          db.siteContentRepo.set("storefront_enabled", input.enabled ? "true" : "false");
+          if (input.message !== undefined) {
+            db.siteContentRepo.set("storefront_maintenance_message", input.message.trim());
+          }
+          db.auditLogsRepo.log(
+            ctx.user?.name || "Admin",
+            input.enabled ? "STOREFRONT_ENABLED" : "STOREFRONT_DISABLED",
+            `Storefront turned ${input.enabled ? "LIVE (Enabled)" : "OFFLINE (Maintenance Mode)"}`
+          );
+          return {
+            enabled: input.enabled,
+            message:
+              db.siteContentRepo.get("storefront_maintenance_message") ||
+              "We are currently updating our botanical store. We'll be back online shortly!",
+          };
         }),
     }),
 
