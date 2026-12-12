@@ -789,6 +789,240 @@ export const appRouter = router({
         };
       }),
 
+    requestEmailOtp: publicProcedure
+      .input(
+        z.object({
+          email: z.string().email("Please enter a valid email address"),
+        })
+      )
+      .mutation(async ({ input, ctx }) => {
+        const clientIp =
+          (ctx.req?.headers?.["x-forwarded-for"] as string) ||
+          ctx.req?.socket?.remoteAddress ||
+          "ip_anon";
+        const email = input.email.toLowerCase().trim();
+        const emailKey = `email:${email}`;
+
+        const ipLimit = checkRateLimit(`email_otp_ip_${clientIp}`, 5, 10 * 60 * 1000);
+        if (!ipLimit.allowed) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message: "Too many OTP requests from this device. Please try again after 10 minutes.",
+          });
+        }
+
+        const recentRequests = db.authOtpsRepo.countRecentRequests(emailKey, 600);
+        if (recentRequests >= 5) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message: "Too many OTP requests for this email. Please try again after 10 minutes.",
+          });
+        }
+
+        const lastTime = db.authOtpsRepo.getLastRequestTime(emailKey, "LOGIN");
+        const elapsed = (Date.now() - lastTime) / 1000;
+        if (lastTime > 0 && elapsed < 60) {
+          const waitSecs = Math.ceil(60 - elapsed);
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message: `Please wait ${waitSecs} seconds before requesting a new verification code.`,
+          });
+        }
+
+        const user = db.usersRepo.getByEmail(email);
+        if (!user) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "No customer account found with this email. Please register first.",
+          });
+        }
+        if (user.status === "SUSPENDED" || user.status === "INACTIVE" || user.status === "DEACTIVATED") {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Your account has been deactivated. Please contact support@trinayaa.in.",
+          });
+        }
+
+        const otp = generateSecureOtp();
+        const otpHash = hashOtp(otp);
+        const otpRecord = db.authOtpsRepo.create(emailKey, otpHash, "LOGIN", 300);
+
+        const resendKey = process.env.RESEND_API_KEY;
+        const brevoKey = process.env.BREVO_API_KEY;
+        const fromEmail = process.env.MAIL_FROM || "TRINAYAA <no-reply@trinayaa.in>";
+        let sentViaEmail = false;
+
+        try {
+          if (resendKey && !resendKey.includes("PLACEHOLDER")) {
+            const resp = await fetch("https://api.resend.com/emails", {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${resendKey}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                from: fromEmail,
+                to: [email],
+                subject: "Your TRINAYAA Sign-In OTP",
+                html: `<p>Your TRINAYAA one-time sign-in code is <strong>${otp}</strong>. It is valid for 5 minutes.</p>`,
+              }),
+            });
+            if (!resp.ok) throw new Error(`Resend API error: ${resp.status}`);
+            sentViaEmail = true;
+          } else if (brevoKey && !brevoKey.includes("PLACEHOLDER")) {
+            const resp = await fetch("https://api.brevo.com/v3/smtp/email", {
+              method: "POST",
+              headers: {
+                "api-key": brevoKey,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                sender: { name: "TRINAYAA", email: process.env.MAIL_FROM_EMAIL || "support@trinayaa.in" },
+                to: [{ email }],
+                subject: "Your TRINAYAA Sign-In OTP",
+                htmlContent: `<p>Your TRINAYAA one-time sign-in code is <strong>${otp}</strong>. It is valid for 5 minutes.</p>`,
+              }),
+            });
+            if (!resp.ok) throw new Error(`Brevo API error: ${resp.status}`);
+            sentViaEmail = true;
+          }
+        } catch (err) {
+          if (otpRecord?.id) db.authOtpsRepo.invalidate(otpRecord.id);
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Unable to send Email OTP right now. Please sign in with your password.",
+          });
+        }
+
+        const isProduction = process.env.NODE_ENV === "production";
+        if (isProduction && !sentViaEmail) {
+          if (otpRecord?.id) db.authOtpsRepo.invalidate(otpRecord.id);
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: "Email OTP is not configured yet on this server. Please sign in with your password.",
+          });
+        }
+
+        return {
+          success: true,
+          message: sentViaEmail ? `OTP sent to ${email}` : "Test Email OTP generated",
+          resendCooldownSeconds: 60,
+          isTestMode: !sentViaEmail,
+          ...(isProduction || sentViaEmail ? {} : { devOtp: otp }),
+        };
+      }),
+
+    verifyEmailOtp: publicProcedure
+      .input(
+        z.object({
+          email: z.string().email("Please enter a valid email address"),
+          otp: z.string().min(4, "Please enter the verification code"),
+          guestToken: z.string().optional(),
+        })
+      )
+      .mutation(async ({ input, ctx }) => {
+        const clientIp =
+          (ctx.req?.headers?.["x-forwarded-for"] as string) ||
+          ctx.req?.socket?.remoteAddress ||
+          "ip_anon";
+        const email = input.email.toLowerCase().trim();
+        const emailKey = `email:${email}`;
+
+        const ipLimit = checkRateLimit(`email_otp_verify_ip_${clientIp}`, 15, 10 * 60 * 1000);
+        if (!ipLimit.allowed) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message: "Too many verification attempts. Please wait a few minutes.",
+          });
+        }
+
+        const activeOtp = db.authOtpsRepo.getLatestActive(emailKey, "LOGIN");
+        if (!activeOtp) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Verification code is invalid or has expired. Please request a new code.",
+          });
+        }
+
+        if (activeOtp.attempts >= 5) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message: "Maximum verification attempts exceeded. Please request a new code.",
+          });
+        }
+
+        const suppliedHash = hashOtp(input.otp);
+        const storedHashBuf = Buffer.from(activeOtp.otp_hash, "hex");
+        const suppliedHashBuf = Buffer.from(suppliedHash, "hex");
+
+        let isValid = false;
+        try {
+          isValid =
+            storedHashBuf.length === suppliedHashBuf.length &&
+            crypto.timingSafeEqual(storedHashBuf, suppliedHashBuf);
+        } catch {
+          isValid = false;
+        }
+
+        if (!isValid) {
+          const updated = db.authOtpsRepo.incrementAttempts(activeOtp.id);
+          const remaining = Math.max(0, 5 - updated.attempts);
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Incorrect verification code. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining.`,
+          });
+        }
+
+        const claimed = db.authOtpsRepo.markVerified(activeOtp.id);
+        if (!claimed) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Verification code has already been used. Please request a new code.",
+          });
+        }
+
+        const user = db.usersRepo.getByEmail(email);
+        if (!user) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "No customer account found with this email.",
+          });
+        }
+        if (user.status === "SUSPENDED" || user.status === "INACTIVE" || user.status === "DEACTIVATED") {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Your account has been deactivated. Please contact support@trinayaa.in.",
+          });
+        }
+
+        if (input.guestToken) {
+          db.cartRepo.mergeGuestCart(input.guestToken, user.id);
+        }
+
+        const token = await sdk.signSession({
+          openId: user.id,
+          appId: ENV.appId,
+          name: user.name,
+        });
+
+        const cookieOptions = getSessionCookieOptions(ctx.req);
+        ctx.res.cookie(COOKIE_NAME, token, {
+          ...cookieOptions,
+          maxAge: 30 * 24 * 60 * 60 * 1000,
+        });
+
+        return {
+          user: {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            phone: user.phone,
+            role: user.role,
+          },
+          token,
+        };
+      }),
+
     adminLogin: publicProcedure
       .input(
         z.object({
