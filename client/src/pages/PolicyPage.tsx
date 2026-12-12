@@ -1,8 +1,9 @@
-import React from "react";
+import React, { useState } from "react";
 import { ArrowLeft, CheckCircle2, Mail, ShieldCheck, Truck, Leaf, Menu, ShoppingBag, AlertCircle } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import BrandMark from "@/components/BrandMark";
 import StoreFooter from "@/components/StoreFooter";
+import MobileNavDrawer from "@/components/MobileNavDrawer";
 import { useLocation, useRoute } from "wouter";
 
 interface PolicyContent {
@@ -245,6 +246,7 @@ export default function PolicyPage() {
   const [, params] = useRoute("/policies/:type");
   const [matchAbout] = useRoute("/about");
   const [matchContact] = useRoute("/contact");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   let policyKey = "shipping";
   if (matchAbout) policyKey = "about";
@@ -285,7 +287,7 @@ export default function PolicyPage() {
       {/* Main Storefront Header */}
       <header className="site-header">
         <div className="site-header-inner">
-          <button className="mobile-menu-button" aria-label="Open menu" onClick={() => setLocation("/")}><Menu size={22} /></button>
+          <button className="mobile-menu-button" aria-label="Open menu" onClick={() => setMobileMenuOpen(true)}><Menu size={22} /></button>
           <button className="logo-button" onClick={() => setLocation("/")}><BrandMark /></button>
           <nav className="desktop-nav" aria-label="Primary navigation">
             <button onClick={() => setLocation("/")}>Home</button>
@@ -404,6 +406,7 @@ export default function PolicyPage() {
 
       {/* Official Reusable Store Footer with Dynamic Social Links */}
       <StoreFooter />
+      <MobileNavDrawer open={mobileMenuOpen} onClose={() => setMobileMenuOpen(false)} />
     </div>
   );
 }

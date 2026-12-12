@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { OFFICIAL_BRAND_INFO } from "@shared/brandInfo";
@@ -22,6 +23,7 @@ import {
 
 import BrandMark from "@/components/BrandMark";
 import StoreFooter from "@/components/StoreFooter";
+import MobileNavDrawer from "@/components/MobileNavDrawer";
 
 
 function TrustRow() {
@@ -38,6 +40,7 @@ function TrustRow() {
 export default function About() {
   const [, setLocation] = useLocation();
   const { data: currentUser } = trpc.auth.me.useQuery();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { data: siteContent = {} } = trpc.content.getAll.useQuery();
 
   return (
@@ -67,7 +70,7 @@ export default function About() {
       {/* Main Storefront Header */}
       <header className="site-header">
         <div className="site-header-inner">
-          <button className="mobile-menu-button" aria-label="Open menu" onClick={() => setLocation("/")}><Menu size={22} /></button>
+          <button className="mobile-menu-button" aria-label="Open menu" onClick={() => setMobileMenuOpen(true)}><Menu size={22} /></button>
           <button className="logo-button" onClick={() => setLocation("/")}><BrandMark /></button>
           <nav className="desktop-nav" aria-label="Primary navigation">
             <button onClick={() => setLocation("/")}>Home</button>
@@ -301,6 +304,11 @@ export default function About() {
 
       {/* Official Site Footer */}
       <StoreFooter />
+      <MobileNavDrawer
+        open={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+        isAdmin={currentUser?.role === "ADMIN" || currentUser?.role === "SUPER_ADMIN"}
+      />
     </div>
   );
 }

@@ -27,6 +27,7 @@ import {
 
 import BrandMark from "@/components/BrandMark";
 import BulkEnquiryDialog from "@/components/BulkEnquiryDialog";
+import MobileNavDrawer from "@/components/MobileNavDrawer";
 import StoreFooter from "@/components/StoreFooter";
 
 
@@ -75,6 +76,7 @@ export default function Catalog() {
   const [shoppingMode, setShoppingMode] = useState<"home" | "business">("home");
   const [bulkDialogOpen, setBulkDialogOpen] = useState<boolean>(false);
   const [bulkInitialProduct, setBulkInitialProduct] = useState<{ sku: string; name: string; productId?: string } | undefined>(undefined);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
   // Determine active category from route slug if on /categories/:slug
   useEffect(() => {
@@ -256,7 +258,7 @@ export default function Catalog() {
       {/* Main Header */}
       <header className="site-header">
         <div className="site-header-inner">
-          <button className="mobile-menu-button" aria-label="Open menu" onClick={() => setLocation("/")}><Menu size={22} /></button>
+          <button className="mobile-menu-button" aria-label="Open menu" onClick={() => setMobileMenuOpen(true)}><Menu size={22} /></button>
           <button className="logo-button" onClick={() => setLocation("/")}><BrandMark /></button>
           <nav className="desktop-nav" aria-label="Primary navigation">
             <button onClick={() => setLocation("/")}>Home</button>
@@ -322,16 +324,16 @@ export default function Catalog() {
       {/* Mode Switcher: Shop for Home / Personal vs Shop for Business */}
       <div className="bg-[#FAF7EB] border-b border-[#E5DECF] py-2.5">
         <div className="container-wide px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="inline-flex p-1 bg-[#ECE5D4] rounded-xl text-xs font-semibold shadow-2xs">
+          <div className="inline-flex flex-wrap justify-center p-1 bg-[#ECE5D4] rounded-xl text-[11px] sm:text-xs font-semibold shadow-2xs w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setShoppingMode("home")}
-              className={`px-4 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${shoppingMode === "home"
+              className={`flex-1 sm:flex-initial justify-center px-3 sm:px-4 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${shoppingMode === "home"
                   ? "bg-[#123D28] text-white shadow-xs font-bold"
                   : "text-[#4A5546] hover:text-[#123D28]"
                 }`}
             >
-              <span>🌿 Shop for Home / Personal</span>
+              <span>🌿 Shop for Home</span>
             </button>
             <button
               type="button"
@@ -340,13 +342,13 @@ export default function Catalog() {
                 setBulkInitialProduct(undefined);
                 setBulkDialogOpen(true);
               }}
-              className={`px-4 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${shoppingMode === "business"
+              className={`flex-1 sm:flex-initial justify-center px-3 sm:px-4 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${shoppingMode === "business"
                   ? "bg-[#123D28] text-white shadow-xs font-bold"
                   : "text-[#4A5546] hover:text-[#123D28]"
                 }`}
             >
               <Building2 size={13} />
-              <span>🏢 Shop for Business (Wholesale)</span>
+              <span>🏢 Wholesale</span>
             </button>
           </div>
 
@@ -424,14 +426,23 @@ export default function Catalog() {
             ))}
           </div>
 
-          {/* Sort & Search */}
-          <div className="flex items-center gap-3">
-            <label className="flex items-center gap-2 bg-white border border-[#E5DECF] rounded-lg px-3 py-1.5 text-xs text-[#4B5046]">
-              <ArrowUpDown size={14} className="text-[#8E734B]" />
+          {/* Sort & Mobile Search */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <label className="md:hidden flex items-center gap-2 bg-white border border-[#E5DECF] rounded-lg px-3 py-2 text-xs text-[#4B5046]">
+              <Search size={14} className="text-[#8E734B] shrink-0" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search herbs, seeds, powders..."
+                className="w-full bg-transparent focus:outline-none text-[#123D28]"
+              />
+            </label>
+            <label className="flex items-center gap-2 bg-white border border-[#E5DECF] rounded-lg px-3 py-2 sm:py-1.5 text-xs text-[#4B5046]">
+              <ArrowUpDown size={14} className="text-[#8E734B] shrink-0" />
               <select
                 value={sort}
                 onChange={(e) => setSort(e.target.value)}
-                className="bg-transparent focus:outline-none text-[#123D28] font-semibold"
+                className="bg-transparent focus:outline-none text-[#123D28] font-semibold w-full sm:w-auto"
               >
                 <option value="featured">Sort by: Featured</option>
                 <option value="price-low">Price: Low to High</option>
@@ -467,14 +478,14 @@ export default function Catalog() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6 mb-16">
+          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4 md:gap-6 mb-16">
             {products.map((p: any) => (
               <article
                 key={p.id}
                 onClick={() => setLocation(`/products/${p.slug}`)}
-                className="product-card group cursor-pointer bg-white rounded-2xl border border-[#E5DECF] overflow-hidden hover:shadow-lg transition-all duration-300 flex flex-col justify-between"
+                className="product-card group cursor-pointer bg-white rounded-xl sm:rounded-2xl border border-[#E5DECF] overflow-hidden hover:shadow-lg transition-all duration-300 flex flex-col justify-between min-w-0"
               >
-                <div className="relative aspect-square bg-[#FAF6EE] p-4 overflow-hidden flex items-center justify-center">
+                <div className="relative aspect-square bg-[#FAF6EE] p-2.5 sm:p-4 overflow-hidden flex items-center justify-center">
                   <img
                     src={resolveProductImage(p.sku, p.category, p.productType, p.image || p.primaryImage)}
                     alt={p.nameEn}
@@ -485,7 +496,7 @@ export default function Catalog() {
                     }}
                   />
                   {p.badge && (
-                    <span className="absolute top-3 left-3 bg-[#123D28] text-white text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
+                    <span className="absolute top-2 left-2 sm:top-3 sm:left-3 bg-[#123D28] text-white text-[9px] sm:text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
                       {p.badge}
                     </span>
                   )}
@@ -494,11 +505,11 @@ export default function Catalog() {
                       e.stopPropagation();
                       toggleWishlist(p.id);
                     }}
-                    className={`absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 backdrop-blur-xs flex items-center justify-center shadow-xs hover:bg-white transition-all ${animatingWishlistIds.has(p.id) ? "wishlist-pop-anim text-rose-600 scale-110" : ""
+                    className={`absolute top-2 right-2 sm:top-3 sm:right-3 w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white/90 backdrop-blur-xs flex items-center justify-center shadow-xs hover:bg-white transition-all ${animatingWishlistIds.has(p.id) ? "wishlist-pop-anim text-rose-600 scale-110" : ""
                       } ${wishlist.has(p.id) ? "text-rose-600" : "text-slate-400"
                       }`}
                   >
-                    <Heart size={15} fill={wishlist.has(p.id) || animatingWishlistIds.has(p.id) ? "currentColor" : "none"} />
+                    <Heart size={14} fill={wishlist.has(p.id) || animatingWishlistIds.has(p.id) ? "currentColor" : "none"} />
                     {animatingWishlistIds.has(p.id) && (
                       <span className="floating-heart">
                         <Heart size={13} fill="currentColor" />
@@ -507,34 +518,34 @@ export default function Catalog() {
                   </button>
                 </div>
 
-                <div className="p-4 sm:p-5 flex flex-col flex-1 justify-between">
+                <div className="p-2.5 sm:p-4 md:p-5 flex flex-col flex-1 justify-between min-w-0">
                   <div>
-                    <div className="flex items-center justify-between text-[11px] text-[#8E734B] font-semibold mb-1">
-                      <span>{p.category}</span>
-                      <span className="text-amber-600 font-bold">★★★★★ 4.9</span>
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] sm:text-[11px] text-[#8E734B] font-semibold mb-1">
+                      <span className="truncate max-w-[90px] sm:max-w-none">{p.category}</span>
+                      <span className="text-amber-600 font-bold whitespace-nowrap">★ 4.9</span>
                     </div>
-                    <h3 className="font-serif font-bold text-sm sm:text-base text-[#123D28] group-hover:text-[#AE6A2B] transition-colors line-clamp-1">
+                    <h3 className="font-serif font-bold text-xs sm:text-sm md:text-base text-[#123D28] group-hover:text-[#AE6A2B] transition-colors line-clamp-2 sm:line-clamp-1 leading-snug">
                       {p.nameEn || p.name}
                     </h3>
                     {p.nameTa && (
-                      <p className="text-[11px] text-[#AE6A2B] mt-0.5 font-medium line-clamp-1">
+                      <p className="text-[10px] sm:text-[11px] text-[#AE6A2B] mt-0.5 font-medium line-clamp-1">
                         {p.nameTa}
                       </p>
                     )}
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-[#F0EBE0] flex items-center justify-between">
-                    <div>
-                      <div className="font-serif font-bold text-base text-[#123D28]">
+                  <div className="mt-3 sm:mt-4 pt-2.5 sm:pt-3 border-t border-[#F0EBE0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div className="flex items-baseline gap-1.5 flex-wrap">
+                      <div className="font-serif font-bold text-sm sm:text-base text-[#123D28]">
                         {formatINR(p.price || p.sellingPrice)}
                       </div>
                       {p.compareAt && p.compareAt > p.price && (
-                        <div className="text-[11px] text-slate-400 line-through">
+                        <div className="text-[10px] sm:text-[11px] text-slate-400 line-through">
                           {formatINR(p.compareAt)}
                         </div>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 w-full sm:w-auto">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -546,7 +557,7 @@ export default function Catalog() {
                           });
                           setBulkDialogOpen(true);
                         }}
-                        className="px-2 py-1.5 bg-[#FAF5EB] hover:bg-[#F0E6D2] text-[#7C5329] border border-[#DECFB5] rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors"
+                        className="px-2 py-1.5 bg-[#FAF5EB] hover:bg-[#F0E6D2] text-[#7C5329] border border-[#DECFB5] rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-colors shrink-0"
                         title="Enquire wholesale / bulk"
                       >
                         <Building2 size={13} />
@@ -573,19 +584,19 @@ export default function Catalog() {
                             guestToken,
                           });
                         }}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer ${addedMap[p.id]
-                            ? "bg-emerald-700 text-white scale-[1.05]"
+                        className={`flex-1 sm:flex-initial justify-center px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 shadow-xs transition-all cursor-pointer whitespace-nowrap ${addedMap[p.id]
+                            ? "bg-emerald-700 text-white scale-[1.03]"
                             : "bg-[#123D28] hover:bg-[#1A4D33] text-white active:scale-95"
                           }`}
                         title="Add to cart"
                       >
                         {addedMap[p.id] ? (
                           <>
-                            <Check size={14} className="stroke-[2.5]" /> Added!
+                            <Check size={13} className="stroke-[2.5]" /> Added!
                           </>
                         ) : (
                           <>
-                            <ShoppingBag size={14} /> Add
+                            <ShoppingBag size={13} /> Add
                           </>
                         )}
                       </button>
@@ -608,6 +619,13 @@ export default function Catalog() {
         open={bulkDialogOpen}
         onClose={() => setBulkDialogOpen(false)}
         initialProduct={bulkInitialProduct}
+      />
+
+      {/* Mobile Navigation Drawer */}
+      <MobileNavDrawer
+        open={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+        isAdmin={currentUser?.role === "ADMIN" || currentUser?.role === "SUPER_ADMIN"}
       />
     </div>
   );
